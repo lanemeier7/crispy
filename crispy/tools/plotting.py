@@ -13,10 +13,10 @@ def plotKernels(par, kernels, locations, plot=False):
     output = np.zeros((3 * nx, 3 * ny))
 
     for k in range(len(locations)):
-        row_start = locations[k, 0] * 2 * nx
-        row_end = (locations[k, 0] * 2 + 1) * nx
-        col_start = locations[k, 1] * 2 * ny
-        col_end = (locations[k, 1] * 2 + 1) * ny
+        row_start = int(locations[k, 0] * 2 * nx)
+        row_end = int((locations[k, 0] * 2 + 1) * nx)
+        col_start = int(locations[k, 1] * 2 * ny)
+        col_end = int((locations[k, 1] * 2 + 1) * ny)
         output[row_start:row_end, col_start:col_end] += kernels[k]
         # axarr[locations[k,0]*2,locations[k,1]*2].imshow(kernels[k])
     if plot:

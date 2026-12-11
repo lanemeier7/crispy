@@ -139,3 +139,8 @@ def pytest_sessionfinish(session, exitstatus):
         print("⚠️ Some tests failed or had issues")
     
     print("=" * 50)
+
+@pytest.fixture
+def detector_image_data():
+    """Full-size (1024x1024) detector image; cutouts of lenslet (0,0) are empty on smaller images"""
+    return np.random.rand(1024, 1024) * 1000

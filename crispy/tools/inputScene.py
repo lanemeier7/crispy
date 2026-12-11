@@ -4,7 +4,7 @@ import astropy.constants as c
 import astropy.analytic_functions as af
 from astropy.io import fits
 from scipy.interpolate import interp1d
-import pkg_resources
+from importlib.resources import files as _res_files
 
 def adjust_krist_header(cube, lamc, pixsize=None):
     '''
@@ -123,7 +123,7 @@ def bpgs_list(spectype=None,verbose=False):
     Returns pandas dataframe with the list of the files, the name and the type of the star
 
     '''
-    fname = pkg_resources.resource_filename('crispy', 'Inputs') + '/bpgs/bpgs_readme.csv'
+    fname = str(_res_files("crispy") / "Inputs") + '/bpgs/bpgs_readme.csv'
     dat = pd.read_csv(fname)
     if spectype is not None: dat = dat[dat['Type']==spectype]
     if verbose: print(dat)
@@ -151,7 +151,7 @@ def bpgs_spectype_to_photonrate(spectype,Vmag,minlam,maxlam):
     subset = dat[dat['Type']==spectype]
     if len(subset>0):
         specnum = dat[dat['Type']==spectype].index[0]+1
-        fname = pkg_resources.resource_filename('crispy', 'Inputs') + '/bpgs/bpgs_' + str(specnum)+ '.fits'
+        fname = str(_res_files("crispy") / "Inputs") + '/bpgs/bpgs_' + str(specnum)+ '.fits'
     
         return bpgsfile_to_photonrate(fname,Vmag,minlam,maxlam)
     else:
@@ -176,7 +176,7 @@ def bpgs_to_photonrate(specnum,Vmag,minlam,maxlam):
     val: Quantity
         Photons/second/m2 coming from the star within the band
     '''
-    fname = pkg_resources.resource_filename('crispy', 'Inputs') + '/bpgs/bpgs_' + str(specnum)+ '.fits'
+    fname = str(_res_files("crispy") / "Inputs") + '/bpgs/bpgs_' + str(specnum)+ '.fits'
     return bpgsfile_to_photonrate(fname,Vmag,minlam,maxlam)
 
 def bpgsfile_to_photonrate(filename,Vmag,minlam,maxlam):

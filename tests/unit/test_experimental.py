@@ -35,12 +35,12 @@ class TestCutoutFunctionality:
     
     @pytest.mark.experimental
     @pytest.mark.requires_data
-    def test_cutout_with_synthetic_data(self, wfirst_params, sample_image_data, reference_files_available):
+    def test_cutout_with_synthetic_data(self, wfirst_params, detector_image_data, reference_files_available):
         """Test cutout function with synthetic data (known broadcasting issues) 🖼️"""
         from crispy.unitTests import testCutout
         
         try:
-            result = testCutout(wfirst_params, sample_image_data, lensX=0, lensY=0, dy=2.5)
+            result = testCutout(wfirst_params, detector_image_data, lensX=0, lensY=0, dy=2.5)
             subim, psflet_subarr, bounds = result
             
             assert subim is not None
@@ -58,31 +58,19 @@ class TestCutoutFunctionality:
     @pytest.mark.experimental
     @pytest.mark.requires_data
     def test_cutout_different_sizes(self, wfirst_params, reference_files_available):
-        """Test cutout with different image sizes 📏"""
+        """Test cutout on a full-size detector image 📏
+
+        Lenslet (0, 0) lands near pixel (517-536, 512) on a 1024x1024 detector,
+        so smaller images produce an empty cutout.
+        """
         from crispy.unitTests import testCutout
-        
-        # Try different image sizes to see if we can find one that works
-        sizes = [50, 64, 80, 100, 128]
-        
-        for size in sizes:
-            try:
-                test_data = np.random.rand(size, size) * 1000
-                result = testCutout(wfirst_params, test_data, lensX=0, lensY=0, dy=2.5)
-                
-                # If we get here, this size worked
-                assert result is not None
-                pytest.skip(f"Cutout works with size {size}x{size}")
-                return
-                
-            except ValueError as e:
-                if "could not broadcast input array" in str(e):
-                    continue  # Try next size
-                else:
-                    raise
-            except Exception:
-                continue  # Try next size
-        
-        pytest.skip("All tested sizes failed with broadcasting issues")
+
+        test_data = np.random.rand(1024, 1024) * 1000
+        subim, psflet_subarr, bounds = testCutout(wfirst_params, test_data, lensX=0, lensY=0, dy=2.5)
+
+        assert subim is not None
+        assert subim.size > 0
+        assert len(bounds) == 4
 
 
 class TestFitCutout:
@@ -90,14 +78,14 @@ class TestFitCutout:
     
     @pytest.mark.experimental
     @pytest.mark.requires_data
-    def test_fit_cutout_basic(self, wfirst_params, sample_image_data, reference_files_available):
+    def test_fit_cutout_basic(self, wfirst_params, detector_image_data, reference_files_available):
         """Test fit cutout functionality 🎯"""
         from crispy.unitTests import testFitCutout
         
         try:
             result = testFitCutout(
                 wfirst_params, 
-                sample_image_data,
+                detector_image_data,
                 lensX=0, 
                 lensY=0,
                 mode='lstsq',

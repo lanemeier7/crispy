@@ -14,6 +14,7 @@ class TestPixelSolution:
     
     @pytest.mark.working
     @pytest.mark.requires_data
+    # TODO: this test checks very little; re-evaluate whether it is still necessary (see README).
     def test_gen_pixel_solution(self, wfirst_params, reference_files_available):
         """Test generating pixel solutions ✨"""
         from crispy.tools.locate_psflets import PSFLets
@@ -37,6 +38,7 @@ class TestFlatfieldCreation:
     @pytest.mark.working
     @pytest.mark.requires_data
     @pytest.mark.slow
+    # TODO: this test checks very little; re-evaluate whether it is still necessary (see README).
     def test_create_flatfield_small(self, wfirst_params, reference_files_available):
         """Test creating a small polychromatic flatfield ⚡"""
         from crispy.unitTests import testCreateFlatfield
@@ -58,6 +60,7 @@ class TestFlatfieldCreation:
     @pytest.mark.working 
     @pytest.mark.requires_data
     @pytest.mark.slow
+    # TODO: this test checks very little; re-evaluate whether it is still necessary (see README).
     def test_create_flatfield_medium(self, wfirst_params, reference_files_available):
         """Test creating a medium-sized flatfield 🔆"""
         from crispy.unitTests import testCreateFlatfield
@@ -80,6 +83,7 @@ class TestCrosstalkAnalysis:
     @pytest.mark.working
     @pytest.mark.requires_data 
     @pytest.mark.slow
+    # TODO: this test checks very little; re-evaluate whether it is still necessary (see README).
     def test_crosstalk_small(self, wfirst_params, reference_files_available):
         """Test crosstalk analysis with small parameters ⚡"""
         from crispy.unitTests import testCrosstalk
@@ -98,6 +102,7 @@ class TestCrosstalkAnalysis:
     @pytest.mark.working
     @pytest.mark.requires_data
     @pytest.mark.slow  
+    # TODO: this test checks very little; re-evaluate whether it is still necessary (see README).
     def test_crosstalk_medium(self, wfirst_params, reference_files_available):
         """Test crosstalk analysis with medium parameters 🔀"""
         from crispy.unitTests import testCrosstalk
@@ -119,6 +124,7 @@ class TestOptimalExtraction:
     
     @pytest.mark.working
     @pytest.mark.requires_data
+    # TODO: this test checks very little; re-evaluate whether it is still necessary (see README).
     def test_optimal_extraction(self, wfirst_params, crispy_image, reference_files_available):
         """Test optimal extraction algorithm ✨"""
         from crispy.unitTests import testOptExt
@@ -135,6 +141,7 @@ class TestOptimalExtraction:
     
     @pytest.mark.working
     @pytest.mark.requires_data
+    # TODO: this test checks very little; re-evaluate whether it is still necessary (see README).
     def test_optimal_extraction_large_image(self, wfirst_params, large_sample_image_data, reference_files_available):
         """Test optimal extraction with larger image 🔍"""
         from crispy.tools.image import Image

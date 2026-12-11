@@ -15,7 +15,6 @@ log = getLogger('crispy')
 from crispy.tools.image import Image
 import multiprocessing
 from astropy.io import fits
-import pkg_resources
 
 def rebinDetector(par, finalFrame, clip=False):
     '''

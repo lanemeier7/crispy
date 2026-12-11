@@ -60,6 +60,8 @@ python run_tests.py --help         # all options
 
 **TODO:** many tests — particularly those under the `experimental` marker — are not currently passing or complete; the test suite is a work in progress.
 
+**TODO:** the tests were not updated from the original fork of this repository. They should be re-evaluated at some point: several pass while checking very little (for example, assertions that accept initial values or end in `assert True`), and those are marked with TODO comments in the test files.
+
 ---
 
 ## Usage Examples

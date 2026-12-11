@@ -15,6 +15,7 @@ class TestBasicWorkflow:
     @pytest.mark.integration
     @pytest.mark.requires_data
     @pytest.mark.slow
+    # TODO: this test checks very little; re-evaluate whether it is still necessary (see README).
     def test_minimal_ifs_workflow(self, wfirst_params, reference_files_available):
         """Test minimal IFS workflow from parameters to output 🌟"""
         from crispy.tools.image import Image
@@ -41,6 +42,7 @@ class TestBasicWorkflow:
     
     @pytest.mark.integration
     @pytest.mark.requires_data
+    # TODO: this test checks very little; re-evaluate whether it is still necessary (see README).
     def test_parameter_to_output_chain(self, wfirst_params, reference_files_available):
         """Test the parameter → processing → output chain 🔗"""
         # Test that we can go from parameters to creating output files
@@ -110,6 +112,7 @@ class TestEndToEndScenarios:
     @pytest.mark.integration
     @pytest.mark.slow
     @pytest.mark.requires_data
+    # TODO: this test checks very little; re-evaluate whether it is still necessary (see README).
     def test_create_and_process_small_dataset(self, wfirst_params, reference_files_available):
         """Test creating and processing a small synthetic dataset 📊"""
         from crispy.tools.image import Image
