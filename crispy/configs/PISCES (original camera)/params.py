@@ -22,7 +22,7 @@ class Params(object):
         self.unitTestsOutputs = self.codeRoot+'/unitTestsOutputs'
 #         self.wavecalDir = self.prefix+'/VARIAwavecal/'
 #         self.wavecalDir = self.prefix+'/Calibra_170425/'
-        self.wavecalDir = self.prefix+'/Calibra_20190128/'
+        self.wavecalDir = self.prefix+'/wavecalR70_660 (2024 PISCES calibration, real + sim data)/'
         
 #         self.wavecalDir = self.prefix+'/HighSNRWavecal/'
 #         self.wavecalDir = self.prefix+'/wavecal/'
@@ -40,6 +40,9 @@ class Params(object):
         # Basic resolution/configuration parameters
         ###################################################################### 
 
+        # NOTE: 108 is not, and never was, the ACTUAL number of lenslets across the PISCES lenslet
+        # array. The authors elected to keep it at 108 because that is what it was set to when
+        # this repo was forked.
         self.nlens = 108            # Number of lenslets across array (account for rotation)
         self.pitch = 174e-6         # Lenslet pitch (meters)
         self.interlace = 2          # Interlacing

@@ -41,9 +41,14 @@ def wfirst_params():
 
 @pytest.fixture(scope="session")
 def pisces_params():
-    """Load PISCES parameters for testing"""
+    """Load PISCES (original camera) parameters for testing"""
     try:
-        from crispy.configs.PISCES import params
+        import importlib.util
+        # The folder name contains spaces/parentheses, so it cannot be imported as a package
+        cfg_path = crispy_root / "crispy" / "configs" / "PISCES (original camera)" / "params.py"
+        spec = importlib.util.spec_from_file_location("pisces_original_camera_params", cfg_path)
+        params = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(params)
         par = params.Params(codeRoot=str(crispy_root / "crispy"))
         
         # Ensure output directories exist
