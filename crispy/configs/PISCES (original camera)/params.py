@@ -41,7 +41,7 @@ class Params(object):
         ###################################################################### 
 
         # NOTE: 108 is not, and never was, the ACTUAL number of lenslets across the PISCES lenslet
-        # array. The authors elected to keep it at 108 because that is what it was set to when
+        # array. The authors of this fork elected to keep it at 108 because that is what it was set to when
         # this repo was forked.
         self.nlens = 108            # Number of lenslets across array (account for rotation)
         self.pitch = 174e-6         # Lenslet pitch (meters)
