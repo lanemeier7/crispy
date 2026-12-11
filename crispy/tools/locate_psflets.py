@@ -1069,7 +1069,7 @@ def locatePSFlets(inImage, mask, polyorder=2, sig=0.7, coef=None, trimfrac=0.1,
         
         # Define a new windowed image that contains this PSFlet, along with the one to its right, above, and above-right.
         # So this windowed image should contain precisely 4 PSFlets. We will use this image to estimate the coefficients that affect shear.
-        border_offset = scale // 2 - 1
+        border_offset = scale // 3 - 1
         xmin = np.min([peak_x - scale * np.sin(phi) , peak_x]) - border_offset + 1
         xmax = peak_x + np.max([scale*(np.cos(phi) - np.sin(phi)),scale*np.cos(phi)]) + border_offset
         y_min = np.min([peak_y + scale * np.sin(phi) , peak_y]) - border_offset + 1

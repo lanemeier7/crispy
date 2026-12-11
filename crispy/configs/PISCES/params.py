@@ -22,7 +22,7 @@ class Params(object):
         self.unitTestsOutputs = self.codeRoot+'/unitTestsOutputs'
 #         self.wavecalDir = self.prefix+'/VARIAwavecal/'
 #         self.wavecalDir = self.prefix+'/Calibra_170425/'
-        self.wavecalDir = self.prefix+'/Calibra_20190128/'
+        # self.wavecalDir = self.prefix+'/Calibra_20190128/'
         
 #         self.wavecalDir = self.prefix+'/HighSNRWavecal/'
 #         self.wavecalDir = self.prefix+'/wavecal/'
@@ -39,11 +39,11 @@ class Params(object):
         ###################################################################### 
         # Basic resolution/configuration parameters
         ###################################################################### 
-
-        self.nlens = 108            # Number of lenslets across array (account for rotation)
+        
+        self.nlens = 96            # Number of lenslets across array
         self.pitch = 174e-6         # Lenslet pitch (meters)
         self.interlace = 2          # Interlacing
-        self.philens = arcsin(1./sqrt(self.interlace**2+1)) # Rotation angle of the lenslets (radians)
+        self.philens = arcsin(1. / sqrt(self.interlace**2 + 1))  # Rotation angle of the lenslets (radians).
         self.pinhole = True         # Use a pinhole grid?
         self.lenslet_sampling= 1./2.# lenslet size in lambda/D
         self.lenslet_wav = 600.     # Wavelength at which this is defined (nm)
@@ -52,8 +52,9 @@ class Params(object):
         # Detector stuff
         ###################################################################### 
         
-        self.npix = 1024            # Number of pixels in final detector
-        self.pixsize = 13e-6        # Pixel size (meters)
+        self.npix = 6248            # Number of pixels in final detector. 
+        self.pixsize = 3.76e-6      # Pixel size (meters)
+        self.fitting_window = [1761, 5010, 460, 3700]  # Pixel bounds [xmin, xmax, ymin, ymax] for fitting lamsol.dat
         self.pxperdetpix = 1       # Oversampling of the final detector pixels
         self.convolve = True        # Whether to convolve kernels with Gaussian (simulating defocus)
         self.FWHM = 2               # FWHM at detector plane (detector pixels)

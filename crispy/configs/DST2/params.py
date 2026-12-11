@@ -20,7 +20,7 @@ class Params(object):
         self.prefix = self.codeRoot + '/ReferenceFiles'
         self.exportDir = self.codeRoot + '/SimResults'
         self.unitTestsOutputs = self.codeRoot + '/unitTestsOutputs'
-        self.wavecalDir = self.prefix + '/Calibra_20190128/'
+        # self.wavecalDir = self.prefix + '/Calibra_20190128/'
         self.filelist = []
         self.lamlist = []
 
