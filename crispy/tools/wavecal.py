@@ -28,6 +28,7 @@ from scipy import signal
 from astropy.io import fits as fits
 import pandas as pd
 
+from crispy.configs._paths import calibration_write_dir
 from crispy.tools.initLogger import getLogger
 log = getLogger('crispy')
 
@@ -1029,6 +1030,14 @@ def makeHires(
     allypos = []
     allgood = []
 
+    if not parallel and not isinstance(savehiresimages, bool):
+        raise ValueError(f"savehiresimages must be boolean, got {type(savehiresimages).__name__}")
+    if savehiresimages:
+        hires_dir = calibration_write_dir(par)
+        plot_dir = calibration_write_dir(par, getattr(par, 'outdir', None) or hires_dir)
+        os.makedirs(hires_dir, exist_ok=True)
+        os.makedirs(plot_dir, exist_ok=True)
+
     log.info('Making high-resolution PSFLet models')
 
     if parallel:
@@ -1070,12 +1079,11 @@ def makeHires(
 
                 if savehiresimages:
                     out = fits.HDUList(fits.PrimaryHDU(high_res_array.astype(np.float32)))
-                    out.writeto(os.path.join(par.wavecalDir, 'hires_psflets_lam%d.fits' % (lam[i])),
+                    out.writeto(os.path.join(hires_dir, 'hires_psflets_lam%d.fits' % (lam[i])),
                         overwrite=True)
 
-                    outdir = getattr(par, 'outdir', None) or par.wavecalDir
                     detector_shape = imlist[i].data.shape if imlist is not None else (par.npix, par.npix)
-                    plot_hires_psflet_mosaic(high_res_array, lam[i], outdir, nsubarr, detector_shape)
+                    plot_hires_psflet_mosaic(high_res_array, lam[i], plot_dir, nsubarr, detector_shape)
     else:
         log.info('No parallel computation')
         for i in range(len(lam)):
@@ -1098,10 +1106,6 @@ def makeHires(
                 high_res_array = gethires(xpos, ypos, good, imlist[i], upsample, nsubarr)
             hires_arrs += [high_res_array]
 
-            # Validate savehiresimages parameter - should be boolean
-            if not isinstance(savehiresimages, bool):
-                raise ValueError(f"savehiresimages must be boolean (True/False), got {type(savehiresimages).__name__}: {savehiresimages}")
-
             if savehiresimages:
                 # Apparently deprecated code that didn't get used? Commenting it out for now. 
                 # di, dj = high_res_array.shape[0], high_res_array.shape[2]
@@ -1110,11 +1114,10 @@ def makeHires(
                 #     for jj in range(di):
                 #         outim[ii * dj:(ii + 1) * dj, jj * dj:(jj + 1) * dj] = high_res_array[ii, jj]
                 out = fits.HDUList(fits.PrimaryHDU(high_res_array.astype(np.float32)))
-                out.writeto(os.path.join(par.wavecalDir, 'hires_psflets_lam%d.fits' % (lam[i])), overwrite=True)
+                out.writeto(os.path.join(hires_dir, 'hires_psflets_lam%d.fits' % (lam[i])), overwrite=True)
 
-                outdir = getattr(par, 'outdir', None) or par.wavecalDir
                 detector_shape = imlist[i].data.shape if imlist is not None else (par.npix, par.npix)
-                plot_hires_psflet_mosaic(high_res_array, lam[i], outdir, nsubarr, detector_shape)
+                plot_hires_psflet_mosaic(high_res_array, lam[i], plot_dir, nsubarr, detector_shape)
 
     return hires_arrs
 
@@ -1160,6 +1163,7 @@ def fit_monochromatic_cube(cube,
 
 def monochromatic_update(par, inImage, inLam, order=3, apodize=False):
     # TODO, add docstring. inImage is an Image object that contains the monochromatic image
+    calibration_write_dir(par)
     log.info(f"Making copies of wavelength solution from {os.path.join(par.wavecalDir, 'lamsol.dat')}")
     copy2(os.path.join(par.wavecalDir, "lamsol.dat"), os.path.join(par.wavecalDir, "lamsol_old.dat"))
     lamsol = np.loadtxt(os.path.join(par.wavecalDir, "lamsol.dat"))
@@ -1530,10 +1534,7 @@ def buildcalibrations(
     # (not cropping). Not set by default; travels on par when the caller wants a sub-region fit.
     fitting_window = par.fitting_window if hasattr(par, 'fitting_window') else None
 
-    if par.outdir is not None:
-        outdir = par.outdir
-    else:
-        outdir = par.wavecalDir  # Directory to save wavelength calibration files
+    outdir = calibration_write_dir(par, getattr(par, 'outdir', None))
     if filelist is None:
         if par.filelist is None:
             raise ValueError("No filelist provided and par.filelist is None")

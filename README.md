@@ -47,16 +47,25 @@ pip install -e .
 
 ## Running Tests
 
-CRISPY uses a pytest-based test suite, organized by marker:
+Run pytest from the repository root in the Python environment where you installed
+CRISPY. The Conda development environment includes pytest. If you use another
+environment, install it with `python -m pip install "pytest>=7.0"`.
+
+For a quick environment check, run `python -m pytest -m smoke`. These tests check
+scientific and CRISPY imports, create an image, and verify that the WFIRST
+configuration points to the wavelength reference file.
 
 ```bash
-python run_tests.py --working      # known-working tests
-python run_tests.py --unit         # unit tests only
-python run_tests.py --integration  # integration tests
-python run_tests.py --fast         # skip slow tests
-python run_tests.py --coverage     # with coverage report
-python run_tests.py --help         # all options
+python -m pytest -m "not experimental"                  # standard suite
+python -m pytest                                        # include experimental tests
+python -m pytest -m "working and not experimental"      # known-working tests
+python -m pytest -m "unit and not experimental"         # unit tests
+python -m pytest -m "integration and not experimental"  # integration tests
+python -m pytest -m "not slow and not experimental"      # skip slow tests
+python -m pytest --help                                 # all options
 ```
+
+With `pytest-cov` installed, run `python -m pytest -m "not experimental" --cov=crispy --cov-report=term --cov-report=html` to generate coverage reports.
 
 **TODO:** the tests were not updated from the original fork of this repository. They should be re-evaluated at some point: several pass while checking very little (for example, assertions that accept initial values or end in `assert True`), and those are marked with TODO comments in the test files.
 
@@ -67,26 +76,25 @@ python run_tests.py --help         # all options
 ### Basic IFS Simulation
 ```python
 import numpy as np
-import os
-from crispy.configs.DST2 import params
+from crispy.configs.WFIRST import params
 from crispy.IFS import polychromeIFS
 from crispy.tools.image import Image
 from astropy.io import fits
 
-# Load DST2 parameters
-crispy_root = os.path.dirname(os.path.abspath(__file__))
-par = params.Params(codeRoot=crispy_root)
+# Load WFIRST parameters and use the bundled wavelength solution and QE table.
+par = params.Params()
 
-# Configure to use Gaussian PSFs (simpler for standalone scripts)
+# Use Gaussian PSFs and return the detector image in memory.
 par.gaussian = True
 par.PSFLetPositions = False
+par.saveDetector = False
 par.savePoly = False
 par.saveRotatedInput = False
 par.saveLensletPlane = False
 
 # Create input cube (wavelength, x, y)
-wavelengths = np.linspace(600, 800, 10)  # nm
-input_cube = np.ones((10, 64, 64))
+wavelengths = np.linspace(620, 700, 5)  # nm
+input_cube = np.ones((len(wavelengths), 64, 64))
 
 # Wrap in Image object with required header keywords
 header = fits.PrimaryHDU().header
@@ -94,32 +102,38 @@ header['PIXSIZE'] = 0.1  # λ/D
 header['LAM_C'] = 0.75   # microns (center wavelength)
 input_image = Image(data=input_cube, header=header)
 
-# Run IFS simulation
-# Use parallel=False for simpler scripts, lam_arr to avoid loading calibration files
-detector_image = polychromeIFS(par, wavelengths, input_image, 
-                               parallel=False, lam_arr=wavelengths, QE=False)
+detector_image = polychromeIFS(par, wavelengths, input_image, parallel=False)
 print(f"Detector image shape: {detector_image.shape}")
 ```
 
+To save detector frames, set `par.saveDetector = True`. Pass
+`output_dir="./results"` to `Params` to choose where simulations and reductions
+write their files. With `Params()`, those outputs go to `SimResults/` under the
+current working directory and the directory is created when needed.
+
 ### Working with Different Instruments
 ```python
-import os
 from crispy.configs.DST2 import params as dst2_params
 from crispy.configs.WFIRST import params as wfirst_params
 
-crispy_root = os.path.dirname(os.path.abspath(__file__))
+dst2_par = dst2_params.Params()
+wfirst_par = wfirst_params.Params()
 
-# DST2 configuration
-dst2_par = dst2_params.Params(codeRoot=crispy_root)
-
-# WFIRST configuration
-wfirst_par = wfirst_params.Params(codeRoot=crispy_root)
-
-print(f"DST2 R = {dst2_par.R}")      # R = 120
+print(f"DST2 R = {dst2_par.R}")      # R = 125
 print(f"WFIRST R = {wfirst_par.R}")  # R = 50
 ```
 
-PISCES and HCIFS configurations follow the same pattern (`crispy.configs.PISCES`, `crispy.configs.HCIFS`).
+The other instrument configurations are `crispy.configs.PISCES`,
+`crispy.configs.PISCES_original` (original camera), and `crispy.configs.HCIFS`.
+Use `Params(wavecal_dir="/path/to/calibration")` when a workflow needs a different
+calibration directory, including when generating or updating calibration files.
+The bundled WFIRST files support the simulation above and wavelength calibration
+inspection. Least-squares extraction needs a complete instrument calibration,
+including the polychrome cube and its matching key file.
+
+Existing scripts can still pass `codeRoot` to read data from a checkout or another
+directory with the same layout. With an explicit `codeRoot`, output defaults to
+its `SimResults/` directory unless you also pass `output_dir`.
 
 ### Working with Data Cubes
 ```python
@@ -164,6 +178,7 @@ crispy/
 │   ├── configs/               # Instrument parameter sets
 │   │   ├── WFIRST/
 │   │   ├── PISCES/
+│   │   ├── PISCES_original/
 │   │   ├── DST2/
 │   │   └── HCIFS/
 │   ├── tools/                 # Analysis and processing tools
@@ -178,10 +193,8 @@ crispy/
 │   ├── unit/                  # Unit tests (working + experimental)
 │   └── integration/            # Integration tests
 ├── docs/                     # Sphinx documentation and notebooks
-├── pyproject.toml            # Package metadata and dependencies
-├── environment.yml           # Optional conda dev environment
-├── pytest.ini                # pytest configuration
-└── run_tests.py               # Test runner
+├── pyproject.toml            # Package metadata, dependencies, and pytest configuration
+└── environment.yml           # Optional conda dev environment
 ```
 
 ---
@@ -255,6 +268,6 @@ This project is licensed under the GNU General Public License v3.0 - see the [LI
 ## Getting Started
 
 1. **Install**: follow the installation instructions above
-2. **Test**: run `python run_tests.py --working` to verify everything works
+2. **Test**: run `python -m pytest -m smoke` to check your environment
 3. **Learn**: check out the notebooks in `docs/source/notebooks/`
 4. **Simulate**: start with the basic examples above

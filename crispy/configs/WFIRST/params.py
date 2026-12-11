@@ -1,14 +1,14 @@
 #!/usr/bin/env python
 
-import os
 import numpy as np
 from numpy import sqrt, arcsin
 from astropy.io import fits
+from crispy.configs._paths import configure_paths
 
 
 class Params(object):
 
-    def __init__(self, codeRoot='../'):
+    def __init__(self, codeRoot=None, *, output_dir=None, wavecal_dir=None):
         '''
         Main class containing all the sim parameters
         '''
@@ -17,12 +17,7 @@ class Params(object):
         self.saveLensletPlane = False
         self.saveDetector = True
         self.savePoly = True  # save polychromatic cubes
-        self.codeRoot = codeRoot
-        self.prefix = os.path.join(self.codeRoot, 'ReferenceFiles')
-        self.exportDir = os.path.join(self.codeRoot, 'SimResults')
-        self.unitTestsOutputs = os.path.join(self.codeRoot, 'unitTestsOutputs')
-        # self.wavecalDir = os.path.join(self.prefix, 'wavecalR50_770/')
-        self.wavecalDir = os.path.join(self.prefix, 'testing/')  # trailing slash required: consumers concatenate filenames directly
+        configure_paths(self, codeRoot, output_dir, wavecal_dir, "testing")
 #         self.wavecalName = 'simCalCube.fits'
         self.filelist = None
         self.lamlist = None

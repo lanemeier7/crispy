@@ -43,6 +43,29 @@ packages = [
     "crispy.configs",
     "crispy.configs.DST2",
     "crispy.configs.PISCES",
+    "crispy.configs.PISCES_original",
     "crispy.configs.HCIFS",
+    "crispy.configs.WFIRST",
 ]
 include-package-data = true
+
+[tool.setuptools.package-data]
+crispy = [
+    "QE_CCD201.txt",
+    "QE_CCD201_wl.txt",
+    "ReferenceFiles/testing/lamsol.dat",
+    "ReferenceFiles/testing/PSFloc.fits",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--strict-markers"]
+markers = [
+    "unit: Unit tests",
+    "integration: Integration tests",
+    "slow: Slow running tests",
+    "requires_data: Tests that require reference data files",
+    "working: Tests that are known to work",
+    "smoke: Quick checks for scientific imports, CRISPY, and WFIRST reference data",
+    "experimental: Experimental/unstable tests",
+]

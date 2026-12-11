@@ -4,11 +4,12 @@ import os
 import numpy as np
 from numpy import sqrt, arcsin
 from astropy.io import fits
+from crispy.configs._paths import configure_paths
 
 
 class Params(object):
 
-    def __init__(self, codeRoot='../'):
+    def __init__(self, codeRoot=None, *, output_dir=None, wavecal_dir=None):
         '''
         Main class containing all the sim parameters
         '''
@@ -16,11 +17,7 @@ class Params(object):
         self.saveRotatedInput = False
         self.saveLensletPlane = False
         self.saveDetector = True
-        self.codeRoot = codeRoot
-        self.prefix = self.codeRoot + '/ReferenceFiles'
-        self.exportDir = self.codeRoot + '/SimResults'
-        self.unitTestsOutputs = self.codeRoot + '/unitTestsOutputs'
-        # self.wavecalDir = self.prefix + '/Calibra_20190128/'
+        configure_paths(self, codeRoot, output_dir, wavecal_dir)
         self.filelist = []
         self.lamlist = []
 

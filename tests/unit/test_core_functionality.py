@@ -4,6 +4,8 @@ Core CRISPY Functionality Tests 🧪
 Basic tests for CRISPY core components that should work reliably.
 """
 
+from pathlib import Path
+
 import pytest
 import numpy as np
 
@@ -11,6 +13,7 @@ import numpy as np
 class TestImageClass:
     """Test the CRISPY Image class 📸"""
     
+    @pytest.mark.smoke
     def test_image_creation(self, sample_image_data):
         """Test creating an Image object ✨"""
         from crispy.tools.image import Image
@@ -35,17 +38,40 @@ class TestParameterLoading:
     """Test parameter loading for different configurations ⚙️"""
     
     @pytest.mark.working
-    def test_wfirst_params_loading(self, wfirst_params):
-        """Test loading WFIRST parameters 🌟"""
-        assert wfirst_params is not None
-        assert hasattr(wfirst_params, 'R')
-        assert hasattr(wfirst_params, 'nlens')
-        assert hasattr(wfirst_params, 'wavecalDir')
-        
-        # Check expected values
+    @pytest.mark.smoke
+    def test_wfirst_params_loading(self, crispy_root_dir):
+        """Load WFIRST parameters and locate the wavelength reference file."""
+        from crispy.configs.WFIRST import params
+
+        wfirst_params = params.Params(codeRoot=str(crispy_root_dir / "crispy"))
         assert wfirst_params.R == 50
         assert wfirst_params.nlens == 108
-        assert wfirst_params.pinhole is False  # We added this
+        assert wfirst_params.pinhole is False
+
+        wavelength_solution = Path(wfirst_params.wavecalDir) / "lamsol.dat"
+        assert wavelength_solution.is_file(), f"Missing WFIRST wavelength solution: {wavelength_solution}"
+
+    @pytest.mark.smoke
+    def test_wfirst_bundled_data(self):
+        from astropy.io import fits
+        from crispy.configs.WFIRST.params import Params
+        from crispy.IFS import getQE
+
+        par = Params()
+        assert Path(par.exportDir) == Path.cwd() / "SimResults"
+        qe = getQE(par, [650, 700])
+        assert np.all((0 < qe) & (qe <= 1))
+        calibration = Path(par.wavecalDir)
+        assert np.loadtxt(calibration / "lamsol.dat").shape[0] > 1
+        with fits.open(calibration / "PSFloc.fits") as hdus:
+            assert len(hdus) > 1
+
+    def test_bundled_calibration_write_requires_override(self):
+        from crispy.configs.WFIRST.params import Params
+        from crispy.IFS import createWavecalFiles
+
+        with pytest.raises(ValueError, match="outside the CRISPY package"):
+            createWavecalFiles(Params(), [650])
     
     def test_pisces_params_loading(self, pisces_params):
         """Test loading PISCES parameters 🎯"""
@@ -68,6 +94,7 @@ class TestParameterLoading:
 class TestBasicImports:
     """Test that all critical imports work 📦"""
     
+    @pytest.mark.smoke
     def test_crispy_imports(self):
         """Test basic CRISPY imports ✅"""
         # These should all work
@@ -80,8 +107,9 @@ class TestBasicImports:
         log = getLogger('test')
         assert log is not None
     
+    @pytest.mark.smoke
     def test_scientific_imports(self):
-        """Test scientific library imports 🔬"""
+        """Check that the scientific libraries and required APIs can be imported."""
         import numpy as np
         import scipy
         import matplotlib
@@ -92,8 +120,6 @@ class TestBasicImports:
         from photutils.detection import DAOStarFinder
         from photutils.centroids import centroid_com
         from astropy.io import fits
-        
-        assert True  # If we get here, imports worked
     
     def test_numpy_types(self):
         """Test that numpy types work correctly 🔢"""

@@ -7,6 +7,7 @@ Originally inspired by T. Brandt's code for CHARIS
 
 from matplotlib.colors import LogNorm
 
+from crispy.configs._paths import calibration_write_dir
 from crispy.tools.imgtools import gausspsf
 from crispy.tools.locate_psflets import transform
 import numpy as np
@@ -238,6 +239,8 @@ def polychromeIFS(par, inWavelist, inputcube,
             index, poly = results.get()
             polyimage[index] = poly
 
+    if par.saveRotatedInput or par.savePoly or par.saveDetector:
+        os.makedirs(par.exportDir, exist_ok=True)
     if par.saveRotatedInput:
         Image(data=np.array(inputCube), header=par.hdr).write(os.path.join(par.exportDir, 'imagePlaneRot.fits'))
     if par.savePoly:
@@ -375,8 +378,8 @@ def reduceIFSMap(
         par.hdr.append(('comment', ''), end=True)
         par.hdr.append(
             ('R', par.R, 'Spectral resolution of final cube'), end=True)
-        par.hdr.append(('CALDIR', par.wavecalDir.split(
-            os.sep)[-2], 'Directory of wavelength solution'), end=True)
+        calibration_name = os.path.basename(os.path.normpath(par.wavecalDir))
+        par.hdr.append(('CALDIR', calibration_name, 'Directory of wavelength solution'), end=True)
 
     if isinstance(IFSimageName, str):
         IFSimage = Image(filename=IFSimageName)
@@ -412,6 +415,9 @@ def reduceIFSMap(
             raise ValueError(
                 "data_cube_bandpass_nm and data_cube_ROI_side_length_lenslets are only supported "
                 "for the 'lstsq'-family methods, not method={!r}.".format(method))
+
+    if save_outputs:
+        os.makedirs(par.exportDir, exist_ok=True)
 
     if method in ['lstsq', 'lstsq_conv', 'RL', 'RL_conv']:
         log.info("Using least-squares extraction method")
@@ -497,8 +503,10 @@ def reduceIFSMapList(
         par.hdr.append(('comment', '*' * 60), end=True)
         par.hdr.append(('comment', ''), end=True)
         par.hdr.append(('R', par.R, 'Spectral resolution of final cube'), end=True)
-        par.hdr.append(('CALDIR', par.wavecalDir.split('/')[-2], 'Directory of wavelength solution'), end=True)
+        calibration_name = os.path.basename(os.path.normpath(par.wavecalDir))
+        par.hdr.append(('CALDIR', calibration_name, 'Directory of wavelength solution'), end=True)
 
+    os.makedirs(par.exportDir, exist_ok=True)
     if parallel:
         # WARNING: This hand-rolled multiprocessing.Process + Queue pattern is known to
         # sometimes hang on Windows due to pickling and process-spawn issues.
@@ -546,8 +554,8 @@ def reduceIFSMapList(
 
 
 def getQE(par, wavelist):
-    if isinstance(par.QE, str):
-        loadQE = np.loadtxt(par.codeRoot + "/" + par.QE)
+    if isinstance(par.QE, (str, os.PathLike)):
+        loadQE = np.loadtxt(os.path.join(par.codeRoot, par.QE))
         QEinterp = interp1d(loadQE[:, 0], loadQE[:, 1])
         QEvals = QEinterp(wavelist)
     else:
@@ -617,16 +625,14 @@ def createWavecalFiles(par, lamlist, dlam=1., flux=None, background=0.0):
 
     '''
 
+    wavecal_dir = calibration_write_dir(par)
+    os.makedirs(wavecal_dir, exist_ok=True)
     par.saveDetector = False
     inputCube = np.ones((1, 512, 512), dtype=float)
     inCube = pyf.HDUList(pyf.PrimaryHDU(inputCube))
     inCube[0].header['LAM_C'] = 0.5 * (lamlist[-1] + lamlist[0]) / 1000.
     inCube[0].header['PIXSIZE'] = 0.1
     filelist = []
-
-    # Check to see if the desired calibration wavelength directory exists. If not, create it. 
-    if os.path.exists(par.wavecalDir) is False:
-        os.mkdir(par.wavecalDir)
 
     for wav in lamlist:
         # note the argument lam_arr, necessary when computing things for the
@@ -641,7 +647,7 @@ def createWavecalFiles(par, lamlist, dlam=1., flux=None, background=0.0):
         if flux is not None:
             detectorFrame /= getQE(par, wav) * (par.lenslet_sampling / inCube[0].header['PIXSIZE'])**2
             detectorFrame = np.random.poisson(flux * detectorFrame + background)
-        filename = os.path.join(par.wavecalDir, 'det_%3d.fits' % (wav))
+        filename = os.path.join(wavecal_dir, 'det_%3d.fits' % (wav))
         filelist.append(filename)
         Image(data=detectorFrame, header=par.hdr).write(filename, overwrite=True)
     par.lamlist = lamlist
