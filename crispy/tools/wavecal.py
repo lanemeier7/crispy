@@ -20,7 +20,8 @@ from concurrent.futures import ThreadPoolExecutor
 import time
 import re
 import os
-from crispy.tools.locate_psflets import locatePSFlets, PSFLets, transform, fine_transform
+from crispy.tools.locate_psflets import (locatePSFlets, PSFLets, transform, fine_transform,
+                                         refine_psflet_positions)
 from crispy.tools.image import Image
 import matplotlib as mpl
 import numpy as np
@@ -1162,7 +1163,11 @@ def fit_monochromatic_cube(cube,
 
 
 def monochromatic_update(par, inImage, inLam, order=3, apodize=False):
-    # TODO, add docstring. inImage is an Image object that contains the monochromatic image
+    """Update the affine terms of a saved map using one monochromatic image.
+
+    The file determines the spatial degree. The order argument controls
+    interpolation in log wavelength.
+    """
     calibration_write_dir(par)
     log.info(f"Making copies of wavelength solution from {os.path.join(par.wavecalDir, 'lamsol.dat')}")
     copy2(os.path.join(par.wavecalDir, "lamsol.dat"), os.path.join(par.wavecalDir, "lamsol_old.dat"))
@@ -1185,11 +1190,16 @@ def monochromatic_update(par, inImage, inLam, order=3, apodize=False):
         r = np.sqrt(x**2 + y**2)
         mask = (r < min(ysize, xsize) // 2)
 
-    x, y, good, newcoef = locatePSFlets(inImage, polyorder=order, mask=mask, sig=1., coef=oldcoef, phi=par.philens, scale=par.pitch / par.pixsize, nlens=par.nlens)
+    spatial_order = int(np.sqrt(len(oldcoef))) - 1
+    x, y, good, newcoef = locatePSFlets(
+        inImage, polyorder=spatial_order, mask=mask, sig=1., coef=oldcoef,
+        phi=par.philens, scale=par.pitch / par.pixsize, nlens=par.nlens)
     psftool.geninterparray(lam, allcoef, order=order)
     dcoef = newcoef - oldcoef
 
-    indx = np.asarray([0, 1, 4, 10, 11, 14])
+    half = len(oldcoef) // 2
+    linear = spatial_order + 1
+    indx = np.asarray([0, 1, linear, half, half + 1, half + linear])
     psftool.interp_arr[0][indx] += dcoef[indx]
     psftool.genpixsol(par, lam, allcoef, order=order, lam1=min(lam) / 1.01, lam2=max(lam) * 1.01)
     psftool.savepixsol(outdir=par.wavecalDir)
@@ -1204,11 +1214,11 @@ def monochromatic_update(par, inImage, inLam, order=3, apodize=False):
     # Record the shift in the spot locations.
     #################################################################
 
-    phi1 = np.mean([np.arctan2(oldcoef[4], oldcoef[1]),
-                    np.arctan2(-oldcoef[11], oldcoef[14])])
-    phi2 = np.mean([np.arctan2(newcoef[4], newcoef[1]),
-                    np.arctan2(-newcoef[11], newcoef[14])])
-    dx, dy, dphi = [dcoef[0], dcoef[10], phi2 - phi1]
+    def rotation(coef):
+        return np.mean([np.arctan2(coef[linear], coef[1]),
+                        np.arctan2(-coef[half + 1], coef[half + linear])])
+
+    dx, dy, dphi = dcoef[0], dcoef[half], rotation(newcoef) - rotation(oldcoef)
 
     log.info('%.2f: x-shift from archival spot positions (pixels)' % dx)
     log.info('%.2f: y-shift from archival spot positions (pixels)' % dy)
@@ -1222,13 +1232,25 @@ def monochromatic_update(par, inImage, inLam, order=3, apodize=False):
     return dx, dy, dphi
 
 
+def find_psflet_centroids(image_data, window_size=9):
+    """Return finite Gaussian centroids in detector pixels as an N by 2 array."""
+    log.info('Detecting PSFlet peaks above one fifth of the image maximum')
+    peaks = find_peaks(image_data, threshold=np.max(image_data) / 5,
+                       box_size=window_size, centroid_func=centroid_2dg)
+    if peaks is None:
+        return np.empty((0, 2))
+    xy = np.column_stack((peaks['x_centroid'], peaks['y_centroid']))
+    return xy[np.isfinite(xy).all(axis=1)]
+
+
 def evaluate_dispersion_solution_fit_quality(image_data, x_calc, y_calc,
                                              output_directory, lam=None, window_size=9,
-                                             x_offset=0, y_offset=0, pixel_pitch=None):
+                                             x_offset=0, y_offset=0, pixel_pitch=None,
+                                             centroids=None):
     """
     Produce a diagnostic scatterplot of the dispersion-solution fit quality.
 
-    Independently detects PSFlet peaks in a calibration image and measures, for each peak, the
+    Detects PSFlet peaks in a calibration image and measures, for each peak, the
     distance to the nearest PSFlet position predicted by the optimized polynomial solution. The
     resulting "calculated PSFlet location error" is displayed as a scatterplot colored by that
     distance, so the user can visualize how well the dispersion fit matches the real spots as a
@@ -1255,30 +1277,22 @@ def evaluate_dispersion_solution_fit_quality(image_data, x_calc, y_calc,
     pixel_pitch: float (optional)
             Detector pixel pitch in microns. If provided, the plot and colorbar are scaled to display
             positions and distances in microns instead of pixels. Default None (use pixels).
+    centroids: ndarray (optional)
+            Precomputed (x, y) peaks in pixels. If provided, skip peak detection.
+            When these peaks also defined the fit, this is an in-sample diagnostic.
 
     Notes
     -----
     Peak detection typically returns many thousands of spots by design. Nearest-neighbor matching
     is performed with a single vectorized scipy.spatial.cKDTree query rather than a per-peak loop.
-    Background statistics (median and standard deviation) are computed internally using
-    sigma-clipped statistics.
     """
-    # Compute background statistics using sigma-clipped estimation.
-    median, std = sigma_clipped_stats(image_data)[:2]
-
-    # Detect local maxima above background, refining each to a center-of-mass centroid.
-    threshold = np.max(image_data)/5 #alternatively, median + 10 * std
-    log.info('evaluate_dispersion_solution_fit_quality: detecting peaks above background')
-    peaks = find_peaks(image_data, threshold=threshold, box_size=window_size,
-                       centroid_func=centroid_2dg)
-
-    if peaks is None or len(peaks) == 0:
+    if centroids is None:
+        centroids = find_psflet_centroids(image_data, window_size)
+    if len(centroids) == 0:
         log.info("evaluate_dispersion_solution_fit_quality: no peaks detected; skipping fit-quality plot")
         return
 
-    # find_peaks returns refined centroid columns when a centroid_func is supplied.
-    x_peak = np.asarray(peaks['x_centroid']) + x_offset
-    y_peak = np.asarray(peaks['y_centroid']) + y_offset
+    x_peak, y_peak = (np.asarray(centroids) + [x_offset, y_offset]).T
     log.info(f'evaluate_dispersion_solution_fit_quality: matching {len(x_peak)} detected peaks '
              'against calculated PSFlet positions')
 
@@ -1366,7 +1380,8 @@ def buildcalibrations(
         snrthreshold=10,
         initcoef=None,
         readImgs=True,
-        evaluate_fit_quality=False):
+        evaluate_fit_quality=False,
+        centroid_order=None):
     """
     Master wavelength calibration function that generates all files required to process IFS cubes.
 
@@ -1477,10 +1492,16 @@ def buildcalibrations(
             data. Read from the optional par.fitting_window attribute; if it is not set on par, the
             full image is used.
     evaluate_fit_quality: Boolean
-            If True, produce a diagnostic scatterplot of the dispersion-solution fit quality for the
-            first image in the filelist. Detected PSFlet peaks are matched to the nearest
+            If True, produce a diagnostic scatterplot of the dispersion-solution fit quality for
+            each image in the filelist. Detected PSFlet peaks are matched to the nearest
             calculated PSFlet position and colored by that distance, helping to visualize fit
             accuracy as a function of position on the sensor. Default: False
+    centroid_order: int, optional
+            When generating a solution, refit each registered grid to Gaussian centroids
+            with this total spatial degree (1 through 7). For DST2 try 7 with order=3.
+            The initial grid registration and log-wavelength interpolation keep using
+            order. The fit-quality plot reuses the centroids used for refinement.
+            Default None preserves the intensity-based fit.
 
 
     Notes
@@ -1530,6 +1551,9 @@ def buildcalibrations(
                 - a boolean array indicating whether each lenslet is good or not (e.g. when it is outside of the detector area)
 
     """
+    if centroid_order is not None and not (genwavelengthsol and readImgs):
+        raise ValueError("Centroid refinement requires genwavelengthsol=True and readImgs=True")
+
     # Optional detector sub-region [xmin, xmax, ymin, ymax] for the PSFlet fit, applied by masking
     # (not cropping). Not set by default; travels on par when the caller wants a sub-region fit.
     fitting_window = par.fitting_window if hasattr(par, 'fitting_window') else None
@@ -1646,15 +1670,19 @@ def buildcalibrations(
                                     scale=par.pitch / par.pixsize, nlens=par.nlens,
                                     trimfrac=trimfrac)
 
-                allcoef += [[lamlist[i]] + list(coef)]
+                # Keep the coarse coefficients as the registration seed for the next
+                # wavelength, even when the output spatial degree changes.
+                output_coef = coef
+                if centroid_order is not None or evaluate_fit_quality:
+                    centroids = find_psflet_centroids(im.data * mask_use)
+                if centroid_order is not None:
+                    x, y, output_coef = refine_psflet_positions(x, y, centroids, centroid_order)
+                allcoef.append([lamlist[i]] + list(output_coef))
 
-                # Evaluate the dispersion-solution fit quality for the first image only. Peaks are
-                # detected in the masked data so the diagnostic is scoped to the calibrated region;
-                # everything is already in full-frame coordinates, so no offsets are applied.
                 if evaluate_fit_quality:
                     evaluate_dispersion_solution_fit_quality(
-                        im.data * mask_use, x, y, outdir,
-                        lam=lamlist[i], pixel_pitch=par.pixsize * 1E6)
+                        im.data, x, y, outdir, lam=lamlist[i],
+                        pixel_pitch=par.pixsize * 1E6, centroids=centroids)
 
                 if finecal:
                     log.info('Finding individual centroids (experimental)')
@@ -2115,37 +2143,14 @@ def derivative_of_lamsol_at_wavelength(lenslet_ind_x, lenslet_ind_y, lamsol_df, 
 
         # Optionally, fill out the mosaic with the best-fit polynomial and the data points
         if plot_mosaic:
-            ax[i // (nrows + 1), i % ncols].scatter(lamsol_df[0], lamsol_df[col], label='Data')
-            ax[i // (nrows + 1), i % ncols].plot(lamsol_df[0], poly(lamsol_df[0]), 'r--', label='Best-fit')
-            ax[i // (nrows + 1), i % ncols].set_title(f'Coefficient {i}')
-            # WRONG, DO NOT USE: ax[i // (nrows + 1), i % ncols].set_title(f'Coefficient {i}, X^{i // (order +1)} Y^{i % (order + 1)}')
+            ax.flat[i].scatter(lamsol_df[0], lamsol_df[col], label='Data')
+            ax.flat[i].plot(lamsol_df[0], poly(lamsol_df[0]), 'r--', label='Best-fit')
+            ax.flat[i].set_title(f'Coefficient {i}')
     if plot_mosaic:
         fig.tight_layout()
         plt.show(block=False)
 
-    # Create some blank arrays that we will fill in with dx/dlambda and dy/dlambda values
-    dx_dlambda = np.zeros(np.asarray(lenslet_ind_x).shape)
-    dy_dlambda = np.zeros(np.asarray(lenslet_ind_y).shape)
-
-    # Calculate dx/dlambda and dy/dlambda using the standard method
-    i = 0
-    for ix in range(order + 1):
-        for iy in range(order - ix + 1):
-            # term_to_add = coefficient_derivatives[i] * lenslet_ind_x**ix * lenslet_ind_y**iy
-            # print(f'Coefficient {i} (X^{ix} Y^{iy}) -> {term_to_add}')
-            dx_dlambda += coefficient_derivatives[i] * lenslet_ind_x**ix * lenslet_ind_y**iy
-            # print(f'X^{ix} Y^{iy} -> {coefficient_derivatives[i] * lenslet_ind_x**ix * lenslet_ind_y**iy}')
-            i += 1
-    for ix in range(order + 1):
-        for iy in range(order - ix + 1):
-            dy_dlambda += coefficient_derivatives[i] * lenslet_ind_x**ix * lenslet_ind_y**iy
-            # print(f'X^{ix} Y^{iy} -> {coefficient_derivatives[i] * lenslet_ind_x**ix * lenslet_ind_y**iy}')
-            i += 1
-    
-    # TEMPORARY, TO BE DELETED. Just making sure we can calculate the powers on the x/y terms 
-    # for i in range(20):
-    #     print(f'Coefficient {i}: X^{i // (order +1)} Y^{i % ((order + 1) - i // (order +1))}')
-
+    dx_dlambda, dy_dlambda = transform(lenslet_ind_x, lenslet_ind_y, order, coefficient_derivatives)
     return dx_dlambda, dy_dlambda
 
 def interpolate_lamsol_wavelengths(lamsol_df, target_wavelengths=None, lamsol_fit_order=4, plot_mosaic=False):

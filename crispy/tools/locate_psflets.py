@@ -4,6 +4,7 @@ import numpy as np
 from astropy.io import fits
 import copy
 from scipy import signal, ndimage, optimize, interpolate
+from scipy.spatial import cKDTree
 import matplotlib.pyplot as plt
 from crispy.tools.image import Image
 import glob
@@ -504,8 +505,8 @@ def initcoef(order, scale, phi, x0=0, y0=0):
         if not order == int(order):
             raise ValueError("Polynomial order must be integer")
         else:
-            if order < 1 or order > 5:
-                raise ValueError("Polynomial order must be >0, <=5")
+            if order < 1 or order > 7:
+                raise ValueError("Polynomial order must be >0, <=7")
     except BaseException:
         raise ValueError("Polynomial order must be integer")
 
@@ -582,27 +583,91 @@ def transform(x, y, order, coef):
         if not order == int(order):
             raise ValueError("Polynomial order must be integer")
         else:
-            if order < 1 or order > 5:
-                raise ValueError("Polynomial order must be >0, <=5")
+            if order < 1 or order > 7:
+                raise ValueError("Polynomial order must be >0, <=7")
     except BaseException:
         raise ValueError("Polynomial order must be integer")
 
-    _x = np.zeros(np.asarray(x).shape)
-    _y = np.zeros(np.asarray(y).shape)
-
-    # Calculating the new _x,_y coordinates is done in this way (as opposed to more traditional matrix multiplication)
-    # because of how the coefficient matrix is arranged as a 1D array. 
+    # Avoid overflow of integer indices (e.g. 100**5 on 32-bit grids).
+    # Reuse powers for both coordinate blocks and all mixed terms.
+    x, y = np.broadcast_arrays(np.asarray(x, dtype=float), np.asarray(y, dtype=float))
+    xp = [np.ones_like(x)]
+    yp = [np.ones_like(y)]
+    for _ in range(order):
+        xp.append(xp[-1] * x)
+        yp.append(yp[-1] * y)
+    _x = np.zeros_like(x)
+    _y = np.zeros_like(y)
+    half = len(coef) // 2
     i = 0
     for ix in range(order + 1):
         for iy in range(order - ix + 1):
-            _x += coef[i] * x**ix * y**iy
-            i += 1
-    for ix in range(order + 1):
-        for iy in range(order - ix + 1):
-            _y += coef[i] * x**ix * y**iy
+            _x += coef[i] * xp[ix] * yp[iy]
+            _y += coef[half + i] * xp[ix] * yp[iy]
             i += 1
 
     return [_x, _y]
+
+
+def refine_psflet_positions(x_calc, y_calc, centroids, order=7):
+    """Refit a registered square PSFlet grid to measured (x, y) peaks in pixels.
+
+    The input grids must use the centered lenslet convention of locatePSFlets.
+    The coarse grid supplies lenslet identities only. Fit both detector
+    coordinates jointly with a shared robust weight per matched lenslet.
+    Returns the refined X and Y grids and one flat transform coefficient row
+    (without wavelength), suitable for lamsol.dat.
+    """
+    if not isinstance(order, (int, np.integer)) or not 1 <= order <= 7:
+        raise ValueError("Centroid polynomial order must be an integer from 1 to 7")
+    x_calc, y_calc = np.asarray(x_calc), np.asarray(y_calc)
+    if (x_calc.ndim != 2 or x_calc.shape != y_calc.shape or
+            x_calc.shape[0] != x_calc.shape[1]):
+        raise ValueError("Expected matching square PSFlet grids")
+    peaks = np.asarray(centroids, dtype=float)
+    if peaks.ndim != 2 or peaks.shape[1] != 2:
+        raise ValueError("Expected an N by 2 array of centroid coordinates")
+    peaks = peaks[np.isfinite(peaks).all(axis=1)]
+    grid = np.column_stack((x_calc.ravel(), y_calc.ravel()))
+    # Require an unambiguous match. For duplicate detections keep only
+    # the peak closest to the coarse prediction.
+    distances, indices = cKDTree(grid).query(peaks, k=2)
+    keep = np.flatnonzero(distances[:, 0] < 0.5 * distances[:, 1])
+    keep = keep[np.argsort(distances[keep, 0])]
+    matched, first = np.unique(indices[keep, 0], return_index=True)
+    targets = peaks[keep[first]]
+
+    nlens = x_calc.shape[0]
+    axis = np.arange(-nlens // 2, nlens // 2) + 1
+    i, j = np.meshgrid(axis, axis)
+    powers = [(a, b) for a in range(order + 1) for b in range(order - a + 1)]
+    if len(matched) < len(powers):
+        raise ValueError(f"Need at least {len(powers)} matched lenslets for order {order}")
+
+    # Normalize before taking powers, then convert back to CRISPY's raw
+    # index basis. This keeps the saved row independent of the fit window.
+    scale = float(np.max(np.abs(axis)))
+    u, v = i.ravel()[matched] / scale, j.ravel()[matched] / scale
+    design = np.column_stack([u**a * v**b for a, b in powers])
+    weights = np.ones((len(matched), 1))
+    previous = None
+    for _ in range(25):
+        solution, _, rank, _ = np.linalg.lstsq(design * weights, targets * weights, rcond=None)
+        if rank < len(powers):
+            raise ValueError("Matched lenslets do not span the requested polynomial")
+        # Monitor pixel shifts, since the coefficients have different units.
+        predicted = design @ solution
+        if previous is not None and np.max(np.abs(predicted - previous)) < 1e-6:
+            break
+        previous = predicted
+        # Huber reweighting limits the influence of clipped and spurious peaks.
+        error = np.linalg.norm(predicted - targets, axis=1)
+        cutoff = max(1.5 * np.median(error), 1e-10)
+        weights = np.sqrt(cutoff / np.maximum(error, cutoff))[:, None]
+
+    coef = (solution.T / [scale**(a + b) for a, b in powers]).ravel()
+    x, y = transform(i, j, order, coef)
+    return x, y, coef
 
 
 def revealCoefs(coef, order):

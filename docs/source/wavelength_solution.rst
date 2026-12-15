@@ -89,6 +89,35 @@ So a third-order row is interpreted as:
    X[1, j, j^2, j^3, i, i*j, i*j^2, i^2, i^2*j, i^3],
    Y[1, j, j^2, j^3, i, i*j, i*j^2, i^2, i^2*j, i^3]
 
+Refining PSFlet positions with measured centroids
+-------------------------------------------------
+
+By default, CRISPY registers the lenslet grid by optimizing the intensity at
+predicted spots. To refine the spatial fit on well-resolved calibration frames,
+set an independent spatial degree for the centroid fit. For example, with a
+configured DST2 parameter object and a separate output directory, run
+
+.. code-block:: python
+
+   from crispy.tools.wavecal import buildcalibrations
+
+   buildcalibrations(par, genwavelengthsol=True, order=3,
+                     centroid_order=7, evaluate_fit_quality=True)
+
+Here the coarse registration and the interpolation in log wavelength remain
+cubic. Each saved row has 73 columns including wavelength. A full seventh-degree
+map can represent radial terms such as :math:`i(i^2+j^2)^3` as well as
+asymmetric distortion. The fit uses scaled indices internally and writes the
+raw index coefficients in the usual order. Any supplied ``initcoef`` must
+match the coarse order (20 coefficients in this example).
+
+The coarse grid must already identify the right lenslets. CRISPY matches
+Gaussian centroids to that grid, rejects ambiguous matches and downweights
+outliers. Use well-sampled fields and check the edges before extrapolating.
+With refinement enabled the fit-quality plot uses the same detections as the
+fit. Evaluate withheld spots or wavelengths to check predictive accuracy.
+Omit ``centroid_order`` when reading an existing solution.
+
 Worked Example
 --------------
 
@@ -104,7 +133,7 @@ If you want detector coordinates for a wavelength that is explicitly present in
    wavelengths = lamsol[:, 0]
    allcoef = lamsol[:, 1:]
 
-   order = 3
+   order = int(np.sqrt(allcoef.shape[1])) - 1
    i = 0
    j = 0
 
