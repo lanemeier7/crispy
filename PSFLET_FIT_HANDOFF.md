@@ -137,3 +137,33 @@ for folder, (x, y) in models.items():
 `build_powell.py` generated the degree-7 orthogonal calibration on the four consecutive processed frames at 560, 565, 570 and 575 nm. It started from the 555 nm cubic intensity row, used the previous Powell solution at each step and disabled diagnostics, fine calibration, and peak detection. It wrote a 4 × 73 table, a readable pixel solution (14,764 good lenslets) and a six-bin key file to `integrated_560_575/`. The 560 nm predictions exactly matched the standalone orthogonal run. Recomputed positions matched the stored key at all six wavelengths. The sampled grid Jacobian determinant stayed positive on all four frames.
 
 After fitting, the cached 14,797 measured positions at 565 nm gave median / P95 errors of 0.3607 / 2.0379 px with the archived cubic and 0.0500 / 0.1333 px with the orthogonal seventh-degree fit. The maximum remained 11.85 px. This test covers a short segment of one sweep. It does not establish generalization to independent sweeps or extraction accuracy.
+
+## Why order 4 changes little at 560 nm
+
+[Original orders 3, 4 and 5 and signed radial profiles](_scratch_psflet_fit/powell_only/radial_345_560nm.png) · [Metrics](_scratch_psflet_fit/powell_only/radial_345_metrics.csv) · [Profiles](_scratch_psflet_fit/powell_only/radial_345_profiles.csv)
+
+The original degree-4 search from the identical 555 nm seed converged after 7,019 evaluations. It moved all ten new coefficients. Across the same 14,802 detections, median / P95 errors were 0.3619 / 1.8988 px, compared with 0.3652 / 2.0124 at degree 3 and 0.1207 / 0.2441 at degree 5. All lenslet assignments agreed. With the fitting window center as the radial origin, the radial component accounted for 98.1% of the sum of squared position errors at degree 3 and 98.6% at degree 4. The signed error is the projection of measured minus predicted position onto the outward unit vector at each measured spot. Its median at degree 4 was about +0.53 px near 700 px radius and −0.41 px near 1,630 px radius. Taking absolute distances hides this reversal.
+
+For centered lenslet coordinates $q=(i,j)^T$ and $r^2=i^2+j^2$, a rotationally symmetric polynomial magnification gives a position map
+
+$$
+p(q) = p_0 + A q (1 + k_1 r^2 + k_2 r^4 + k_3 r^6 + \cdots).
+$$
+
+Multiplying by the coordinate vector gives total degrees 1, 3, 5 and 7. Every pure fourth-degree term is unchanged when both indices change sign. A centered radial displacement reverses sign. The new fifth-degree vector before applying the linear map is
+
+$$
+q r^4 = (i^5 + 2 i^3 j^2 + i j^4,\ i^4 j + 2 i^2 j^3 + j^5)^T.
+$$
+
+In a separate control, Powell fit a general quartic plus one scalar $k$ multiplying $A_0 q r^4$. The fixed $A_0$ is the linear part of the original translated seed. The radius here is in lenslet coordinates. The plotted radii are in detector pixels. All quartic coefficients were free. Projecting the new vector off the quartic directions and normalizing it for Powell preserves the family of maps. These three runs used orthogonal directions, identical starting predictions and the original sampled intensity objective.
+
+| Model | Free coefficients | Median px | P95 px |
+| --- | ---: | ---: | ---: |
+| Quartic | 30 | 0.3599 | 1.9441 |
+| Quartic plus one radial quintic | 31 | 0.0847 | 0.1856 |
+| Full quintic | 42 | 0.0831 | 0.1788 |
+
+The single radial correction captured almost all the median improvement on this frame. Its fitted coefficient in raw lenslet units was $k = 2.2453 \times 10^{-10}$. The field may contain other distortions. These results do not identify the physical component causing the pattern.
+
+To repeat the follow-up after the prior runs, use the same scratch environment. Run `& $py original.py 4`, then `& $py one_radial.py`, then `& $py radial_report.py`. Only the last script reads the diagnostic measurements. The single-coefficient model is an experiment in the scratch folder. The pipeline was unchanged in this follow-up.
