@@ -167,3 +167,12 @@ In a separate control, Powell fit a general quartic plus one scalar $k$ multiply
 The single radial correction captured almost all the median improvement on this frame. Its fitted coefficient in raw lenslet units was $k = 2.2453 \times 10^{-10}$. The field may contain other distortions. These results do not identify the physical component causing the pattern.
 
 To repeat the follow-up after the prior runs, use the same scratch environment. Run `& $py original.py 4`, then `& $py one_radial.py`, then `& $py radial_report.py`. Only the last script reads the diagnostic measurements. The single-coefficient model is an experiment in the scratch folder. The pipeline was unchanged in this follow-up.
+
+## Standalone 560 nm plots for PowerPoint
+
+Merged the title change from `origin/master` (0de7dd6) into this branch in 5f49329. The two 300 dpi PNGs use the original Powell coefficients and the new median and 95th percentile text. All 14,802 errors in each plot agree with the saved values to within 10⁻⁹ px. Both plots use the same detector bounds and the same 0 to 3.693 µm color range, with larger errors shown in yellow. The default CRISPY exports with individual color scales are in the adjacent `native` subfolder.
+
+- [Third-order fit](_scratch_psflet_fit/powell_only/powerpoint_560nm/fit_quality_560nm_order_3.png)
+- [Fifth-order fit](_scratch_psflet_fit/powell_only/powerpoint_560nm/fit_quality_560nm_order_5.png)
+
+Run `& $py export_powerpoint_560nm.py` from the same scratch environment after `report.py original` to regenerate the figures without refitting. The plots and export script are local scratch files.
