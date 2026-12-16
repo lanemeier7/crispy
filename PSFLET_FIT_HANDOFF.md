@@ -1,10 +1,10 @@
-# PSFlet fit investigation
+# PSFlet centroid refinement handoff
 
-Branch `exploring_new_functional_forms` from `6feaf1a` on 2026-12-15.
+`archive/psflet_centroid_refinement` preserves the first DST2 calibration study, developed from `master` at `6feaf1a`. Compared with that baseline, this branch adds a robust fit to measured centroids after the original Powell registration. The [spatial fit](crispy/tools/locate_psflets.py), [calibration pipeline](crispy/tools/wavecal.py), and [wavelength solution documentation](docs/source/wavelength_solution.rst) cover the implementation and how to enable it. The later study that fits detector intensity directly is on `exploring_new_functional_forms`.
 
 **Result**  A seventh-degree spatial fit reduced the median 560 nm position error by 87% and the range of annular medians by 97% on held-out lenslet blocks. The plot still shows diagonal stripes and some corner errors when rescaled. For well-sampled DST2 data, try `centroid_order=7` with the existing `order=3`. This remains opt-in.
 
-[Compare the maps at the same scale](_scratch_psflet_fit/comparison_560nm.png) or [inspect the finer-scale residuals](_scratch_psflet_fit/fit_quality_560nm.png). All temporary scripts, plots, tables and test outputs are local to `_scratch_psflet_fit/` and excluded from Git. The Box inputs were read only.
+The same-scale comparison (`comparison_560nm.png`) and finer-scale map (`fit_quality_560nm.png`) are local artifacts in `_scratch_psflet_fit/`. The findings and standalone reproduction code below are in the branch. The original DST2 data is stored separately from the repository.
 
 ## Initial inspection
 
@@ -13,11 +13,7 @@ Branch `exploring_new_functional_forms` from `6feaf1a` on 2026-12-15.
 - The plotted error is **before** that smoothing. It is the distance from each detected Gaussian centroid to the nearest prediction. The CSV is in pixels, the plot uses 3.76 µm per pixel. Fitting unsigned distance as a scalar correction would lose direction.
 - The supplied R70 directory's current `lamsol.dat` begins at 600 nm despite the 560 nm PNG and CSV. This required checking the sibling full-band solutions against the CSV.
 
-Input results directory
-
-```text
-C:\Users\ebray\Box\ExoSpec-bulkdata\DST2 IFS\Spectral calibration\20260817_Mini-MUST_vacuuum_test_data\20260820_103900_vacuum_LLTF_sweep_5nm_spacing\results_R70_600_to_800nm
-```
+The inputs came from the 2026-08-20 DST2 vacuum LLTF sweep with 5 nm steps. Set `DATA` to its `results_R70_600_to_800nm` directory. The standalone check uses `fit_quality_560nm.csv` in that directory and `results_R60_full_bandpass/lamsol.dat` in the sibling directory. The broader validation also uses the processed FITS files from the sweep.
 
 ## Recovered residuals and first experiment
 
@@ -47,7 +43,7 @@ The coarse fit saw the frame, so this holds out only the centroid refinement. Bo
 
 ## Wavelength checks
 
-The first three sets of measured positions came from the supplied directory. For 600 through 800 nm, `measure.py` used the processed FITS files from the same sweep with the DST2 mask and the diagnostic's 9-pixel Gaussian centroiding window. The reference prediction for each came from R60 full-band rows. See [all scores](_scratch_psflet_fit/comparison.csv), [per-peak errors](_scratch_psflet_fit/errors_560nm.csv) and [annular medians](_scratch_psflet_fit/profile_560nm.csv).
+The first three sets of measured positions came from the input results directory. For 600 through 800 nm, `measure.py` used the processed FITS files from the same sweep with the DST2 mask and the diagnostic's 9-pixel Gaussian centroiding window. The reference prediction for each came from R60 full-band rows. The local output files are `comparison.csv`, `errors_560nm.csv`, and `profile_560nm.csv`.
 
 For a second test, leave one interior wavelength row out of the eight-row sample. Use `PSFLets.geninterparray(..., order=3)` and `return_locations` on the remaining seven rows, then compare the omitted detections to the interpolated grid. Repeat for each model. The last two columns give these predictions. They omit the target row from interpolation, although the underlying registration sequence was originally run on the same sweep. The endpoints would require extrapolation.
 
@@ -64,7 +60,7 @@ For a second test, leave one interior wavelength row out of the eight-row sample
 
 ## Reproduce locally
 
-From the CRISPY root in PowerShell, set `$env:DATA` to the input results directory above. The scratch scripts run from the scratch folder so logs and figures stay together. `measure.py` skips existing scratch CSVs. `compare.py` can run with just the three original CSVs for the spatial comparison.
+Install CRISPY from this branch and set `$env:DATA` to the input results directory above. If you have the original local scratch scripts, run them from the scratch folder so logs and figures stay together. `measure.py` skips existing scratch CSVs. `compare.py` can run with just the three original CSVs for the spatial comparison.
 
 ```powershell
 $env:PYTHONPATH = (Get-Location).Path
@@ -72,14 +68,14 @@ $env:PYTHONDONTWRITEBYTECODE = '1'
 $env:MPLBACKEND = 'Agg'
 $env:MPLCONFIGDIR = Join-Path (Get-Location) '_scratch_psflet_fit\mpl'
 $env:OPENBLAS_NUM_THREADS = '1'
-$py = "$HOME\miniforge3\envs\py311\python.exe"
+$py = (Get-Command python).Source
 Set-Location -LiteralPath _scratch_psflet_fit
 & $py measure.py
 & $py compare.py
 & $py build_final.py
 ```
 
-After scratch cleanup, the following standalone Python reproduces the core held-out check. Run from a fresh working directory with the same `DATA` and `PYTHONPATH`.
+The following standalone Python reproduces the core held-out check from a fresh checkout with access to the two data files. Run it from a fresh working directory with `DATA` set and this checkout importable.
 
 ```python
 import os

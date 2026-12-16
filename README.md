@@ -1,3 +1,10 @@
+> [!IMPORTANT]
+> **Research archive · PSFlet centroid refinement**
+>
+> Compared with `master`, this branch adds an optional refinement after CRISPY's Powell registration. It matches measured PSFlet centroids to lenslets and uses a robust polynomial fit to update the detector positions.
+>
+> On the 560 nm DST2 frame, seventh-degree refinement reduced the median PSFlet position error from 0.3652 px for the original cubic to 0.0490 px on held-out lenslet blocks. The [research handoff](PSFLET_FIT_HANDOFF.md) covers the method, validation across wavelengths, and reproduction steps.
+
 # CRISPY
 
 ## The Coronagraph and Rapid Imaging Spectrograph in Python
