@@ -4,7 +4,7 @@
 
 ## Branch scope
 
-`exploring_new_functional_forms` archives the image-intensity study against `master` at `0de7dd6`. The changes are in the [spatial transform and Powell search](crispy/tools/locate_psflets.py) and the [wavelength calibration pipeline](crispy/tools/wavecal.py). The [wavelength solution documentation](docs/source/wavelength_solution.rst) covers the options and coefficient layout. The earlier centroid-based study is preserved on `archive/psflet_centroid_refinement`, starting at `eaaa744`.
+`archive/exploring_new_functional_forms` archives the image-intensity study against `master` at `0de7dd6`. The changes are in the [spatial transform and Powell search](crispy/tools/locate_psflets.py) and the [wavelength calibration pipeline](crispy/tools/wavecal.py). The [wavelength solution documentation](docs/source/wavelength_solution.rst) covers the options and coefficient layout. The earlier centroid-based study is preserved on `archive/psflet_centroid_refinement`, starting at `eaaa744`.
 
 Each fit maximized CRISPY's sampled image intensity with Powell. Gaussian centroids and CSV residuals served as diagnostics for completed solutions. The experiments used `finecal=False`.
 
