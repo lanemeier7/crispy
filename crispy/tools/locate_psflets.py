@@ -4,13 +4,11 @@ import numpy as np
 from astropy.io import fits
 import copy
 from scipy import signal, ndimage, optimize, interpolate
-from scipy.spatial import cKDTree
 import matplotlib.pyplot as plt
 from crispy.tools.image import Image
 import glob
 import re
 import os
-from photutils.centroids import centroid_2dg
 from photutils.detection import find_peaks
 
 from crispy.tools.initLogger import getLogger
@@ -609,67 +607,6 @@ def transform(x, y, order, coef):
     return [_x, _y]
 
 
-def refine_psflet_positions(x_calc, y_calc, centroids, order=7):
-    """Refit a registered square PSFlet grid to measured (x, y) peaks in pixels.
-
-    The input grids must use the centered lenslet convention of locatePSFlets.
-    The coarse grid supplies lenslet identities only. Fit both detector
-    coordinates jointly with a shared robust weight per matched lenslet.
-    Returns the refined X and Y grids and one flat transform coefficient row
-    (without wavelength), suitable for lamsol.dat.
-    """
-    if not isinstance(order, (int, np.integer)) or not 1 <= order <= 7:
-        raise ValueError("Centroid polynomial order must be an integer from 1 to 7")
-    x_calc, y_calc = np.asarray(x_calc), np.asarray(y_calc)
-    if (x_calc.ndim != 2 or x_calc.shape != y_calc.shape or
-            x_calc.shape[0] != x_calc.shape[1]):
-        raise ValueError("Expected matching square PSFlet grids")
-    peaks = np.asarray(centroids, dtype=float)
-    if peaks.ndim != 2 or peaks.shape[1] != 2:
-        raise ValueError("Expected an N by 2 array of centroid coordinates")
-    peaks = peaks[np.isfinite(peaks).all(axis=1)]
-    grid = np.column_stack((x_calc.ravel(), y_calc.ravel()))
-    # Require an unambiguous match. For duplicate detections keep only
-    # the peak closest to the coarse prediction.
-    distances, indices = cKDTree(grid).query(peaks, k=2)
-    keep = np.flatnonzero(distances[:, 0] < 0.5 * distances[:, 1])
-    keep = keep[np.argsort(distances[keep, 0])]
-    matched, first = np.unique(indices[keep, 0], return_index=True)
-    targets = peaks[keep[first]]
-
-    nlens = x_calc.shape[0]
-    axis = np.arange(-nlens // 2, nlens // 2) + 1
-    i, j = np.meshgrid(axis, axis)
-    powers = [(a, b) for a in range(order + 1) for b in range(order - a + 1)]
-    if len(matched) < len(powers):
-        raise ValueError(f"Need at least {len(powers)} matched lenslets for order {order}")
-
-    # Normalize before taking powers, then convert back to CRISPY's raw
-    # index basis. This keeps the saved row independent of the fit window.
-    scale = float(np.max(np.abs(axis)))
-    u, v = i.ravel()[matched] / scale, j.ravel()[matched] / scale
-    design = np.column_stack([u**a * v**b for a, b in powers])
-    weights = np.ones((len(matched), 1))
-    previous = None
-    for _ in range(25):
-        solution, _, rank, _ = np.linalg.lstsq(design * weights, targets * weights, rcond=None)
-        if rank < len(powers):
-            raise ValueError("Matched lenslets do not span the requested polynomial")
-        # Monitor pixel shifts, since the coefficients have different units.
-        predicted = design @ solution
-        if previous is not None and np.max(np.abs(predicted - previous)) < 1e-6:
-            break
-        previous = predicted
-        # Huber reweighting limits the influence of clipped and spurious peaks.
-        error = np.linalg.norm(predicted - targets, axis=1)
-        cutoff = max(1.5 * np.median(error), 1e-10)
-        weights = np.sqrt(cutoff / np.maximum(error, cutoff))[:, None]
-
-    coef = (solution.T / [scale**(a + b) for a, b in powers]).ravel()
-    x, y = transform(i, j, order, coef)
-    return x, y, coef
-
-
 def revealCoefs(coef, order):
 
     i = 0
@@ -836,24 +773,7 @@ def corrval(coef, x, y, input_image, order, trimfrac=0.1, show_plots=False, low_
     # Calculate the (x,y) lenslet coordinates using the current coef values 
     _x, _y = transform(x, y, order, coef)
     
-    # Temporary, an experiment to try to reduce the odds of the coefficient minimizer finding ridiculous solutions
-    # Identify the indices that correspond to unique pairs of (x,y) coordinates so we don't double-count flux values.
-    # unique_coords, unique_indices = np.unique(np.stack((np.round(_x).astype(int), np.round(_y).astype(int)), axis=1), axis=0, return_index=True)
-    # _x_unique, _y_unique = _x[unique_indices], _y[unique_indices]
-    # vals = ndimage.map_coordinates(input_image, [_y_unique, _x_unique], mode='constant',
-    #                                cval=np.nan, prefilter=False)
-    vals = ndimage.map_coordinates(input_image, [_y, _x], mode='constant',
-                                   cval=np.nan, prefilter=False)
-
-    vals_ok = vals[np.where(np.isfinite(vals))]
-
-    if trimfrac > 0.0:
-        iclip = int(vals_ok.shape[0] * trimfrac // 2)
-        vals_sorted = np.sort(vals_ok)
-        score = -1 * np.sum(vals_sorted[iclip:-iclip])
-    else:
-        vals_sorted = np.sort(vals_ok)
-        score = -1 * np.sum(vals_sorted)
+    score = _intensity_score(input_image, _x, _y, trimfrac)
 
     if show_plots:
         fig, ax = plt.subplots(figsize=(9, 7))
@@ -873,6 +793,67 @@ def corrval(coef, x, y, input_image, order, trimfrac=0.1, show_plots=False, low_
         plt.show(block=False)
 
     return score
+
+
+def _intensity_score(image, x, y, trimfrac):
+    """Negative sampled flux, using the same objective in either spatial basis."""
+    vals = ndimage.map_coordinates(image, [y, x], mode='constant',
+                                   cval=np.nan, prefilter=False)
+    vals = np.sort(vals[np.isfinite(vals)])
+    clip = int(vals.size * trimfrac // 2)
+    if clip > 0:
+        vals = vals[clip:-clip]
+    return -np.sum(vals)
+
+
+def _spatial_powers(order):
+    return [(a, b) for a in range(order + 1) for b in range(order - a + 1)]
+
+
+def _expand_grid_coefficients(coef, order):
+    """Add zero higher powers without moving the existing X or Y terms."""
+    old_order = int(np.sqrt(len(coef))) - 1
+    if len(coef) != (old_order + 1) * (old_order + 2) or not 1 <= old_order <= order <= 7:
+        raise ValueError("Expected a valid seed of spatial degree no higher than the fit")
+    powers = _spatial_powers(order)
+    expanded = np.zeros((2, len(powers)))
+    expanded[:, [a + b <= old_order for a, b in powers]] = np.reshape(coef, (2, -1))
+    return expanded.ravel()
+
+
+def _orthogonal_powell(coef, i, j, image, mask, order, trimfrac):
+    """Optimize displacements in orthogonal polynomial modes on the predicted grid.
+
+    QR uses only the predicted lenslet indices inside the fit mask. Each unit
+    step moves the grid by one pixel RMS on that footprint. All predictions,
+    including those outside the mask, still enter the usual flux objective.
+    """
+    x, y = transform(i, j, order, coef)
+    origin = np.column_stack((x.ravel(), y.ravel()))
+    on_detector = (x >= 0) & (x < image.shape[1]) & (y >= 0) & (y < image.shape[0])
+    inside = np.zeros_like(on_detector)
+    inside[on_detector] = mask[y[on_detector].astype(int), x[on_detector].astype(int)] > 0
+
+    # Normalize before forming high powers. Use the R factor to extend the
+    # orthogonal modes to the full grid and to recover raw lamsol coefficients.
+    powers = _spatial_powers(order)
+    scale = float(max(np.max(np.abs(i)), np.max(np.abs(j)), 1))
+    u, v = i.ravel() / scale, j.ravel() / scale
+    design = np.column_stack([u**a * v**b for a, b in powers])
+    r = np.linalg.qr(design[inside.ravel()], mode='r')
+    if len(r) < len(powers) or np.linalg.matrix_rank(r) < len(powers):
+        raise ValueError("The predicted lenslets in the mask do not span the spatial polynomial")
+    change = np.linalg.solve(r, np.eye(len(powers))) * np.sqrt(inside.sum())
+    modes = np.ascontiguousarray(design @ change)
+
+    def objective(delta):
+        xy = origin + modes @ delta.reshape(2, -1).T
+        return _intensity_score(image, xy[:, 0], xy[:, 1], trimfrac)
+
+    result = optimize.minimize(objective, np.zeros(len(coef)), method='Powell')
+    delta = (change @ result.x.reshape(2, -1).T).T
+    result.x = np.asarray(coef) + (delta / [scale**(a + b) for a, b in powers]).ravel()
+    return result
 
 
 def optimize_coef_from_image(unfiltered, coef, lenslet_ind_x, lenslet_ind_y,
@@ -1012,7 +993,7 @@ def optimize_coef_from_image(unfiltered, coef, lenslet_ind_x, lenslet_ind_y,
 
 def locatePSFlets(inImage, mask, polyorder=2, sig=0.7, coef=None, trimfrac=0.1,
                   phi=np.arctan2(1.926, -1), scale=15.02, nlens=108, finesearch=5,
-                  show_plots=False):
+                  show_plots=False, orthogonalize=False):
     """
     function locatePSFlets takes an Image class, assumed to be a
     monochromatic grid of spots with read noise and shot noise, and
@@ -1046,6 +1027,9 @@ def locatePSFlets(inImage, mask, polyorder=2, sig=0.7, coef=None, trimfrac=0.1,
         Number of lenslets. Default 108
     finesearch: int
         How many pixels to search in both the x/y directions for new translation coefficients after incrementing wavelengths
+    orthogonalize: bool
+        Use orthogonal spatial polynomials for the final Powell search. The
+        returned coefficients always use the original transform ordering.
 
     Returns
     -------
@@ -1109,6 +1093,14 @@ def locatePSFlets(inImage, mask, polyorder=2, sig=0.7, coef=None, trimfrac=0.1,
     # fits on. The new dimensionality in both x and y is 2*subsize
     #############################################################
 
+    # Register a new field with at most cubic terms before introducing the
+    # high-degree modes. A previous frame can also seed a higher degree.
+    final_order = polyorder
+    if orthogonalize and coef is None:
+        polyorder = min(3, final_order)
+    if coef is not None and len(coef) != (polyorder + 1) * (polyorder + 2):
+        coef = _expand_grid_coefficients(coef, polyorder)
+
     # Determine PSF location coefficients if they were not given
     if coef is None:
 
@@ -1140,7 +1132,8 @@ def locatePSFlets(inImage, mask, polyorder=2, sig=0.7, coef=None, trimfrac=0.1,
         y_min = np.min([peak_y + scale * np.sin(phi) , peak_y]) - border_offset + 1
         y_max = peak_y + np.max([scale*(np.cos(phi)+np.sin(phi)),scale*np.cos(phi)]) + border_offset
         subfiltered_sub = subfiltered[int(y_min):int(y_max), int(xmin):int(xmax)]
-        peaks = find_peaks(subfiltered_sub, threshold = np.max(subfiltered_sub) / 2, centroid_func=centroid_2dg)
+        # Only integer peak pixels seed the central grid. No Gaussian centroids enter Powell.
+        peaks = find_peaks(subfiltered_sub, threshold=np.max(subfiltered_sub) / 2)
             
         # Make a grid of 2x2 lenslets and use the corrval() function to optimize the translation coefficients for the PSFlet locations in subfiltered_sub
         lenslet_ind_x_temp = np.arange(2)
@@ -1154,7 +1147,6 @@ def locatePSFlets(inImage, mask, polyorder=2, sig=0.7, coef=None, trimfrac=0.1,
         coef_optimized = res.x.copy()
         
         # Display a plot of the PSFlet locations after initial optimization, if desired
-        show_plots=True
         if show_plots:
             fig, ax = plt.subplots(figsize=(6,5))
             ax.imshow(subfiltered_sub, origin='lower', cmap='viridis')
@@ -1218,18 +1210,17 @@ def locatePSFlets(inImage, mask, polyorder=2, sig=0.7, coef=None, trimfrac=0.1,
             plt.show(block=False)
             plt.pause(0.1)
 
-    # Now perform the minimiation routine on the full image. 
+    # Optimize the full field in the requested spatial basis.
     log.info("Performing final optimization of PSFlet location transformation coefficients for frame " + inImage.filename)
-    # Set up bounds for translation coefficients (x0 and y0) to constrain them ±scale from current value
-    # Temporary, delete me if still commented out. I was experimenting with using L-BFGS-B fitting instead of Powell.
-    # half_coef = (polyorder + 1) * (polyorder + 2) // 2
-    # bounds = [(None, None)] * len(coef_optimized)
-    # bounds[0] = (coef_optimized[0] - scale, coef_optimized[0] + scale)  # x0: constrain to ±scale
-    # bounds[half_coef] = (coef_optimized[half_coef] - scale, coef_optimized[half_coef] + scale)  # y0: constrain to ±scale
-    # res = optimize.minimize(corrval, coef_optimized, 
-    #                         args=(lenslet_ind_x, lenslet_ind_y, filtered, polyorder, trimfrac, False, False), method='L-BFGS-B',bounds=bounds)
-    res = optimize.minimize(corrval, coef_optimized, 
-                            args=(lenslet_ind_x, lenslet_ind_y, filtered, polyorder, trimfrac, False, False), method='Powell')
+    if orthogonalize:
+        polyorder = final_order
+        coef_optimized = _expand_grid_coefficients(coef_optimized, polyorder)
+        res = _orthogonal_powell(coef_optimized, lenslet_ind_x, lenslet_ind_y,
+                                 filtered, mask, polyorder, trimfrac)
+    else:
+        res = optimize.minimize(corrval, coef_optimized,
+                                args=(lenslet_ind_x, lenslet_ind_y, filtered, polyorder,
+                                      trimfrac, False, False), method='Powell')
 
     coef_optimized = res.x
     log.info(f'Lenslet array origin (pixels): {(coef_optimized[0], coef_optimized[(polyorder + 1) * (polyorder + 2) // 2])}')

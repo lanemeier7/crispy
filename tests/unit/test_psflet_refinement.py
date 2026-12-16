@@ -1,45 +1,65 @@
-"""Spatial PSFlet refinement and wavelength-solution compatibility."""
+"""Intensity-only Powell fits and wavelength-solution compatibility."""
 
 import numpy as np
 import pandas as pd
 import pytest
 from astropy.io import fits
+from scipy import ndimage
 
 from crispy.configs.DST2.params import Params
+from crispy.tools import locate_psflets as loc
 from crispy.tools import wavecal
-from crispy.tools.locate_psflets import PSFLets, initcoef, refine_psflet_positions, transform
+from crispy.tools.locate_psflets import PSFLets, initcoef, transform
 
 
-@pytest.mark.parametrize("nlens", [30, 31])
-def test_recover_radial_distortion_on_held_out_lenslets(nlens):
-    axis = np.arange(-nlens // 2, nlens // 2) + 1
-    i, j = np.meshgrid(axis, axis)
-    x, y = transform(i, j, 3, initcoef(3, 20, -0.3, 600, 500))
-    u, v = i / 15, j / 15
-    r2 = u**2 + v**2
-    radial = 0.4 * r2**2 - 0.3 * r2**3
-    truth = np.stack((x + u * radial, y + v * radial), axis=-1)
-    test = (i // 3 + j // 3) % 4 == 0
-    peaks = truth[~test].copy()
-    peaks[23, 0] += 3  # isolated centroid error
-    peaks = np.vstack([peaks, [np.nan, 0], peaks[12] + 2, [1e6, 1e6]])
-
-    xx, yy, coef = refine_psflet_positions(x, y, peaks)
-    assert coef.shape == (72,)
-    np.testing.assert_allclose(np.stack((xx, yy), axis=-1)[test], truth[test], atol=1e-6, rtol=0)
-    # The same points are read back through the standard lamsol.dat API.
-    readback = PSFLets().return_locations(560, coef, i, j)
-    np.testing.assert_allclose(readback, [xx, yy])
+@pytest.mark.parametrize("order", [3, 5, 7])
+def test_seed_expansion_keeps_all_positions(order):
+    i, j = np.meshgrid(np.arange(-12, 13), np.arange(-12, 13))
+    seed = np.arange(20, dtype=float) / 10
+    expanded = loc._expand_grid_coefficients(seed, order)
+    assert len(expanded) == (order + 1) * (order + 2)
+    np.testing.assert_array_equal(transform(i, j, order, expanded), transform(i, j, 3, seed))
 
 
-def test_insufficient_centroids_and_degenerate_grid():
-    i, j = np.meshgrid(np.arange(20), np.arange(20))
-    with pytest.raises(ValueError, match="at least 36"):
-        refine_psflet_positions(i, j, np.empty((0, 2)))
+@pytest.mark.parametrize("degree", [5, 7])
+def test_orthogonal_powell_uses_intensity_only(monkeypatch, degree):
+    def forbidden(*args, **kwargs):
+        pytest.fail("The fit attempted to measure peaks")
+
+    monkeypatch.setattr(loc, "find_peaks", forbidden)
+    monkeypatch.setattr(wavecal, "find_psflet_centroids", forbidden)
+    i, j = np.meshgrid(np.arange(-6, 7), np.arange(-6, 7))
+    seed = initcoef(3, 11, 0, 80, 80)
+    x, y = transform(i, j, 3, seed)
+    u, v = i / 6, j / 6
+    radial = 0.2 * (u**2 + v**2)**((degree - 1) // 2)
+    xt, yt = x + u * radial, y + v * radial
+    # Generate a physical intensity map with isolated, subpixel Gaussian peaks.
+    data = np.zeros((161, 161))
+    for cx, cy in zip(xt.ravel(), yt.ravel()):
+        a, b = int(round(cx)), int(round(cy))
+        dy, dx = np.mgrid[b-5:b+6, a-5:a+6]
+        data[b-5:b+6, a-5:a+6] += np.exp(-((dx-cx)**2 + (dy-cy)**2) / 2)
+    xx, yy, good, coef = loc.locatePSFlets(
+        wavecal.Image(data=data), np.ones_like(data), polyorder=degree, sig=1.,
+        coef=seed, nlens=len(i), finesearch=0.3, trimfrac=0., orthogonalize=True)
+    assert good.all()
+    assert np.sqrt(np.mean((xx - xt)**2 + (yy - yt)**2)) < 0.02
+    assert len(coef) == (degree + 1) * (degree + 2)
+
+
+def test_orthogonal_objective_matches_original_when_trimmed():
+    i, j = np.meshgrid(np.arange(-5, 6), np.arange(-5, 6))
+    seed = initcoef(3, 8, 0, 40, 40)
+    mask = np.ones((81, 81))
+    mask[:, :12] = 0
+    image = np.zeros_like(mask)
+    image[::8, ::8] = 1
+    filtered = ndimage.spline_filter(ndimage.gaussian_filter(image * mask, 1.0))
+    result = loc._orthogonal_powell(seed, i, j, filtered, mask, 3, 0.1)
+    assert result.fun == pytest.approx(loc.corrval(result.x, i, j, filtered, 3, 0.1))
     with pytest.raises(ValueError, match="span"):
-        refine_psflet_positions(i, j, np.column_stack((i[0], j[0])), order=3)
-    with pytest.raises(ValueError, match="order"):
-        refine_psflet_positions(i, j, np.empty((0, 2)), order=8)
+        loc._orthogonal_powell(seed, i, j, filtered, np.zeros_like(mask), 3, 0.)
 
 
 def test_seventh_degree_wavelength_interpolation_and_derivative():
@@ -62,8 +82,8 @@ def test_seventh_degree_wavelength_interpolation_and_derivative():
     np.testing.assert_allclose(dy, [-2, 2])
 
 
-@pytest.mark.parametrize("degree", [None, 7])
-def test_build_preserves_registration_seed_and_writes_solution(tmp_path, monkeypatch, degree):
+@pytest.mark.parametrize("degree", [3, 5, 7])
+def test_build_saves_powell_coefficients_and_keeps_cubic_interpolation(tmp_path, monkeypatch, degree):
     par = Params(wavecal_dir=tmp_path)
     par.nlens = 11
     par.npix = 160
@@ -74,37 +94,33 @@ def test_build_preserves_registration_seed_and_writes_solution(tmp_path, monkeyp
     par.filelist = [str(frame)] * len(par.lamlist)
     i, j = np.meshgrid(np.arange(-5, 6), np.arange(-5, 6))
     registrations = []
-    detections = []
 
-    def register(image, *, polyorder, coef, **kwargs):
-        assert polyorder == 3
+    def register(image, *, polyorder, coef, orthogonalize, **kwargs):
+        assert polyorder == degree
+        assert orthogonalize == (degree > 3)
         assert coef is (registrations[-1] if registrations else None)
-        seed = initcoef(3, 11, 0, 70 + 2 * len(registrations), 70)
+        seed = initcoef(degree, 11, 0, 70 + 2 * len(registrations), 70)
         registrations.append(seed)
-        x, y = transform(i, j, 3, seed)
+        x, y = transform(i, j, degree, seed)
         return x, y, np.ones_like(x, dtype=bool), seed
 
-    def detect(data):
-        assert np.all(data[:, 150:] == 0)
-        x, y = transform(i, j, 3, registrations[-1])
-        peaks = np.column_stack(((x + 0.1 * (i / 5)**7).ravel(), y.ravel()))
-        detections.append(peaks)
-        return peaks
+    def detect(*args, **kwargs):
+        pytest.fail("Detection must be skipped when the diagnostic is off")
+
+    original = PSFLets.geninterparray
+
+    def interpolate(self, lam, allcoef, order):
+        assert order == 3
+        return original(self, lam, allcoef, order=order)
 
     monkeypatch.setattr(wavecal, "locatePSFlets", register)
     monkeypatch.setattr(wavecal, "find_psflet_centroids", detect)
-    wavecal.buildcalibrations(par, genwavelengthsol=True, centroid_order=degree, inspect_first=False)
+    monkeypatch.setattr(PSFLets, "geninterparray", interpolate)
+    wavecal.buildcalibrations(par, genwavelengthsol=True, order=degree, wavelength_order=3,
+                              orthogonalize=degree > 3, inspect_first=False)
     table = np.loadtxt(tmp_path / "lamsol.dat")
     np.testing.assert_array_equal(table[:, 0], par.lamlist)
-    if degree is None:
-        assert not detections
-        np.testing.assert_array_equal(table[:, 1:], registrations)
-    else:
-        assert table.shape == (4, 73)
-        assert len(detections) == 4
-        for row, peaks in zip(table, detections):
-            pos = transform(i.ravel(), j.ravel(), degree, row[1:])
-            np.testing.assert_allclose(np.column_stack(pos), peaks, atol=1e-9)
+    np.testing.assert_array_equal(table[:, 1:], registrations)
     reloaded = PSFLets(load=True, infiledir=str(tmp_path))
     assert np.all(reloaded.good)
     assert np.all(reloaded.nlam > 0)

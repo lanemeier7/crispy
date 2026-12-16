@@ -89,34 +89,48 @@ So a third-order row is interpreted as:
    X[1, j, j^2, j^3, i, i*j, i*j^2, i^2, i^2*j, i^3],
    Y[1, j, j^2, j^3, i, i*j, i*j^2, i^2, i^2*j, i^3]
 
-Refining PSFlet positions with measured centroids
--------------------------------------------------
+Comparing spatial degrees with Powell
+-------------------------------------
 
-By default, CRISPY registers the lenslet grid by optimizing the intensity at
-predicted spots. To refine the spatial fit on well-resolved calibration frames,
-set an independent spatial degree for the centroid fit. For example, with a
-configured DST2 parameter object and a separate output directory, run
+For a configured instrument, fit degrees 3, 5 and 7 by changing ``order``.
+Use a different output directory for each run. Keep the interpolation of
+each coefficient in log wavelength cubic by setting ``wavelength_order=3``.
+Omitting this argument preserves the historical behavior of using ``order``
+for both degrees.
 
 .. code-block:: python
 
    from crispy.tools.wavecal import buildcalibrations
 
-   buildcalibrations(par, genwavelengthsol=True, order=3,
-                     centroid_order=7, evaluate_fit_quality=True)
+   buildcalibrations(par, genwavelengthsol=True, order=7,
+                     wavelength_order=3, orthogonalize=False,
+                     evaluate_fit_quality=True)
 
-Here the coarse registration and the interpolation in log wavelength remain
-cubic. Each saved row has 73 columns including wavelength. A full seventh-degree
-map can represent radial terms such as :math:`i(i^2+j^2)^3` as well as
-asymmetric distortion. The fit uses scaled indices internally and writes the
-raw index coefficients in the usual order. Any supplied ``initcoef`` must
-match the coarse order (20 coefficients in this example).
+The default Powell search varies the raw coefficients of each coordinate.
+A prior from a lower spatial degree can seed the fit. CRISPY preserves
+the existing powers in both coordinate blocks and initializes missing
+powers to zero. The degree-seven solution has 73 columns including
+wavelength. It can represent terms such as :math:`i(i^2+j^2)^3`.
 
-The coarse grid must already identify the right lenslets. CRISPY matches
-Gaussian centroids to that grid, rejects ambiguous matches and downweights
-outliers. Use well-sampled fields and check the edges before extrapolating.
-With refinement enabled the fit-quality plot uses the same detections as the
-fit. Evaluate withheld spots or wavelengths to check predictive accuracy.
-Omit ``centroid_order`` when reading an existing solution.
+For a second comparison set ``orthogonalize=True``. This changes the
+directions of the final Powell search. A QR factorization of the normalized
+polynomial terms on the predicted in-mask lenslets gives orthogonal modes.
+A unit step in any one mode produces one pixel RMS displacement on that
+initial footprint. When starting without a prior, CRISPY registers the
+central grid and image crops at up to degree three, then introduces the
+additional modes on the full image.
+
+For the DST2 vacuum sweep at 560 nm the raw order-7 search exhausted
+its evaluation budget with all terms above order five still zero. Use
+``orthogonalize=True`` when trying order seven on this dataset. Inspect
+the fit and any optimizer warnings before accepting the calibration.
+
+Both searches maximize the same sampled intensity and save the usual
+monomial coefficients. With ``finecal=False`` (the default), Gaussian
+centroids are used only by the optional fit-quality diagnostic after
+optimization. They never seed or refine these fits. Check the edge
+residuals and wavelength interpolation before adopting a higher degree.
+
 
 Worked Example
 --------------

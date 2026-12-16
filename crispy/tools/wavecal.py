@@ -20,8 +20,7 @@ from concurrent.futures import ThreadPoolExecutor
 import time
 import re
 import os
-from crispy.tools.locate_psflets import (locatePSFlets, PSFLets, transform, fine_transform,
-                                         refine_psflet_positions)
+from crispy.tools.locate_psflets import locatePSFlets, PSFLets, transform, fine_transform
 from crispy.tools.image import Image
 import matplotlib as mpl
 import numpy as np
@@ -1279,7 +1278,6 @@ def evaluate_dispersion_solution_fit_quality(image_data, x_calc, y_calc,
             positions and distances in microns instead of pixels. Default None (use pixels).
     centroids: ndarray (optional)
             Precomputed (x, y) peaks in pixels. If provided, skip peak detection.
-            When these peaks also defined the fit, this is an in-sample diagnostic.
 
     Notes
     -----
@@ -1381,7 +1379,8 @@ def buildcalibrations(
         initcoef=None,
         readImgs=True,
         evaluate_fit_quality=False,
-        centroid_order=None):
+        wavelength_order=None,
+        orthogonalize=False):
     """
     Master wavelength calibration function that generates all files required to process IFS cubes.
 
@@ -1407,8 +1406,8 @@ def buildcalibrations(
             Wavelengths in nm at which the files are taken. If None (default),
             use the files in par.lamlist
     order: int
-            Order of the polynomial used to fit the PSFLet positions across the detector
-            For PISCES/DST2 IFS, order=3 is recommended. 4 is not noticeably better and 2 is substantially worse. 
+            Total spatial degree of the polynomial used to fit PSFlet positions
+            across the detector (1 through 7). Defaults to 3.
     genwavelengthsol: Boolean
             If True, generate the wavelength calibration. Creates a text file with all
             polynomial coefficients that best fit the PSFLet positions at each wavelength.
@@ -1496,12 +1495,13 @@ def buildcalibrations(
             each image in the filelist. Detected PSFlet peaks are matched to the nearest
             calculated PSFlet position and colored by that distance, helping to visualize fit
             accuracy as a function of position on the sensor. Default: False
-    centroid_order: int, optional
-            When generating a solution, refit each registered grid to Gaussian centroids
-            with this total spatial degree (1 through 7). For DST2 try 7 with order=3.
-            The initial grid registration and log-wavelength interpolation keep using
-            order. The fit-quality plot reuses the centroids used for refinement.
-            Default None preserves the intensity-based fit.
+    wavelength_order: int, optional
+            Degree for interpolation of the fitted coefficients in log wavelength.
+            Defaults to order for compatibility. Set to 3 when comparing spatial
+            degrees 3, 5 and 7 to keep wavelength interpolation fixed.
+    orthogonalize: bool
+            Use orthogonal polynomial directions for the final intensity-based
+            Powell fit. The default uses the original monomial coefficients.
 
 
     Notes
@@ -1551,8 +1551,8 @@ def buildcalibrations(
                 - a boolean array indicating whether each lenslet is good or not (e.g. when it is outside of the detector area)
 
     """
-    if centroid_order is not None and not (genwavelengthsol and readImgs):
-        raise ValueError("Centroid refinement requires genwavelengthsol=True and readImgs=True")
+    if wavelength_order is None:
+        wavelength_order = order
 
     # Optional detector sub-region [xmin, xmax, ymin, ymax] for the PSFlet fit, applied by masking
     # (not cropping). Not set by default; travels on par when the caller wants a sub-region fit.
@@ -1668,21 +1668,15 @@ def buildcalibrations(
                 x, y, good, coef = locatePSFlets(im, polyorder=order, mask=mask_use, sig=1.,
                                     coef=coef, phi=par.philens,
                                     scale=par.pitch / par.pixsize, nlens=par.nlens,
-                                    trimfrac=trimfrac)
+                                    trimfrac=trimfrac, orthogonalize=orthogonalize)
 
-                # Keep the coarse coefficients as the registration seed for the next
-                # wavelength, even when the output spatial degree changes.
-                output_coef = coef
-                if centroid_order is not None or evaluate_fit_quality:
-                    centroids = find_psflet_centroids(im.data * mask_use)
-                if centroid_order is not None:
-                    x, y, output_coef = refine_psflet_positions(x, y, centroids, centroid_order)
-                allcoef.append([lamlist[i]] + list(output_coef))
+                # Save the Powell result directly. Diagnostic peaks never feed the fit.
+                allcoef.append([lamlist[i]] + list(coef))
 
                 if evaluate_fit_quality:
                     evaluate_dispersion_solution_fit_quality(
-                        im.data, x, y, outdir, lam=lamlist[i],
-                        pixel_pitch=par.pixsize * 1E6, centroids=centroids)
+                        im.data * mask_use, x, y, outdir, lam=lamlist[i],
+                        pixel_pitch=par.pixsize * 1E6)
 
                 if finecal:
                     log.info('Finding individual centroids (experimental)')
@@ -1791,7 +1785,7 @@ def buildcalibrations(
         par,
         lam,
         allcoef,
-        order=order,
+        order=wavelength_order,
         lam1=lam1 / 1.01,
         lam2=lam2 * 1.01,
         borderpix=borderpix,
