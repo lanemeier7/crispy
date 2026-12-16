@@ -4,7 +4,7 @@
 
 **Result**  A seventh-degree spatial fit reduced the median 560 nm position error by 87% and the range of annular medians by 97% on held-out lenslet blocks. The plot still shows diagonal stripes and some corner errors when rescaled. For well-sampled DST2 data, try `centroid_order=7` with the existing `order=3`. This remains opt-in.
 
-The same-scale comparison (`comparison_560nm.png`) and finer-scale map (`fit_quality_560nm.png`) are local artifacts in `_scratch_psflet_fit/`. The findings and standalone reproduction code below are in the branch. The original DST2 data is stored separately from the repository.
+The original DST2 data is stored separately from the repository.
 
 ## Initial inspection
 
@@ -40,6 +40,16 @@ The refinement requires unambiguous nearest predictions (distance < half the sec
 | Degree 7, fit and scored on all peaks | 0.0484 | 0.1075 | 0.0933 | 0.0123 |
 
 The coarse fit saw the frame, so this holds out only the centroid refinement. Both comparison panels use the original scale, from zero to twice the original 75th percentile. The stock diagnostic rescales its upper limit to each fit.
+
+## Archived 560 nm figures
+
+![Original cubic and held-out seventh-degree refinement on a common scale, with radial profiles](psflet_centroid_comparison_560nm.png)
+
+The left map shows the original cubic residuals and the right map scores seventh-degree centroid refinement on held-out lenslet blocks. The lower panel shows the median distance by radius for the original cubic and the held-out fifth- and seventh-degree refinements.
+
+![Residuals of seventh-degree centroid refinement fit and scored on all detections](psflet_centroid_residuals_560nm.png)
+
+This map uses the seventh-degree refinement fit to all 14,802 detections and scores those same detections. Its finer color scale reveals diagonal stripes and larger residuals near the corners.
 
 ## Wavelength checks
 
