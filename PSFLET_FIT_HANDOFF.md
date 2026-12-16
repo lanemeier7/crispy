@@ -1,6 +1,6 @@
 # PSFlet centroid refinement handoff
 
-`archive/psflet_centroid_refinement` preserves the first DST2 calibration study, developed from `master` at `6feaf1a`. Compared with that baseline, this branch adds a robust fit to measured centroids after the original Powell registration. The [spatial fit](crispy/tools/locate_psflets.py), [calibration pipeline](crispy/tools/wavecal.py), and [wavelength solution documentation](docs/source/wavelength_solution.rst) cover the implementation and how to enable it. The later study that fits detector intensity directly is on `exploring_new_functional_forms`.
+`archive/psflet_centroid_refinement` preserves the first DST2 calibration study, developed from `master` at `6feaf1a`. Compared with that baseline, this branch adds a robust fit to measured centroids after the original Powell registration. The [spatial fit](crispy/tools/locate_psflets.py), [calibration pipeline](crispy/tools/wavecal.py), and [wavelength solution documentation](docs/source/wavelength_solution.rst) cover the implementation and how to enable it. The later study that fits detector intensity directly is on `archive/exploring_new_functional_forms`.
 
 **Result**  A seventh-degree spatial fit reduced the median 560 nm position error by 87% and the range of annular medians by 97% on held-out lenslet blocks. The plot still shows diagonal stripes and some corner errors when rescaled. For well-sampled DST2 data, try `centroid_order=7` with the existing `order=3`. This remains opt-in.
 
