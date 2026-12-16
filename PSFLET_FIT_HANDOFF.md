@@ -1,6 +1,10 @@
 # PSFlet position fits with Powell
 
-**Conclusion**  On the supplied 560 nm frame, increasing the original spatial degree from 3 to 5 cut the median error by 67%. The direct order-7 search exhausted its budget with all sixth- and seventh-degree terms still zero. An orthogonal polynomial basis let Powell fit those terms using only image intensity, cutting the median to 0.0522 px and the range of annular medians to 0.0153 px. Use `order=7, orthogonalize=True, wavelength_order=3` to try that mode. The default remains the original cubic.
+## Selected change
+
+We chose to **increase the polynomial order of the original CRISPY fitting routine from 3 to 5**, keeping the original Powell search on sampled image intensity. On the 560 nm DST2 frame, that change reduced the median position error from 0.3652 to 0.1207 px and the 95th percentile from 2.0124 to 0.2441 px. The [cubic](psflet_powell_order3_560nm.png) and [quintic](psflet_powell_order5_560nm.png) maps use the same color scale.
+
+The orthogonal fits and the single radial coefficient test are experiments from this study. The best orthogonal fit reached a median error of 0.0522 px at spatial order 7.
 
 ## Branch scope
 
@@ -10,7 +14,7 @@ Each fit maximized CRISPY's sampled image intensity with Powell. Gaussian centro
 
 ## Setup
 
-- Local working copies may contain scripts, plots, and tables in `_scratch_psflet_fit/powell_only/`. A fresh clone has the findings below and standalone reproduction code. It requires access to the original DST2 calibration data, which is stored separately from the repository.
+- This branch includes selected figures and standalone reproduction code. Other scripts and tables may be available in local working copies under `_scratch_psflet_fit/powell_only/`. Reproduction requires the original DST2 calibration data, which is stored separately.
 - The 560 nm processed image and the provided diagnostic CSV are from the 20260820 vacuum sweep. The current R70 `lamsol.dat` starts at 600 nm. The original R60 full-band table has earlier rows and reproduces every supplied 560 nm distance. Use its **555 nm** row as the common prior frame. These are the original intensity solutions from the sweep.
 - `original.py` runs `locatePSFlets` at total spatial degrees 3, 5 and 7. Copy the cubic coefficients into the matching powers of each coordinate block and zero all new terms. Use the DST2 201 by 201 grid, [1212, 4936) by [0, 3724) fitting window, Gaussian sigma 1 pixel, no trimming and the default translation search. Block peak detection during these warm-started runs. Retain floating point powers to avoid overflow of 32-bit indices at degree five and above.
 - The comparisons in the tables below use this image before interpolation across wavelengths.
@@ -41,7 +45,9 @@ To construct these directions, select grid indices whose starting predictions li
 
 ## Results with orthogonal search directions
 
-Local artifacts are `orthogonal_orders_560nm.png` and `orthogonal_metrics.csv`.
+![Orthogonal Powell fits at orders 3, 5, and 7 with median residuals by radius](psflet_powell_orthogonal_orders_560nm.png)
+
+The upper panels share a color scale for distances from measured to fitted PSFlet centers. The lower panel shows that annular median errors flatten at orders 5 and 7. Per-order metrics are also available locally in `orthogonal_metrics.csv`.
 
 | Spatial degree | Intensity sum | Median px | P95 px | RMS px | Annular range px | Final Powell evaluations |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -140,7 +146,9 @@ After fitting, the cached 14,797 measured positions at 565 nm gave median / P95 
 
 ## Why order 4 changes little at 560 nm
 
-Local artifacts are `radial_345_560nm.png`, `radial_345_metrics.csv`, and `radial_345_profiles.csv`.
+![Original Powell residual maps at orders 3, 4, and 5 and signed radial error profiles](psflet_powell_radial_comparison_560nm.png)
+
+The upper panels show the rings persisting at order 4 and weakening at order 5. The lower panels show signed radial errors, including the controlled test in which one fifth-degree radial term gave a profile close to that of the full quintic. The underlying metrics and profiles are available locally as `radial_345_metrics.csv` and `radial_345_profiles.csv`.
 
 The original degree-4 search from the identical 555 nm seed converged after 7,019 evaluations. It moved all ten new coefficients. Across the same 14,802 detections, median / P95 errors were 0.3619 / 1.8988 px, compared with 0.3652 / 2.0124 at degree 3 and 0.1207 / 0.2441 at degree 5. All lenslet assignments agreed. With the fitting window center as the radial origin, the radial component accounted for 98.1% of the sum of squared position errors at degree 3 and 98.6% at degree 4. The signed error is the projection of measured minus predicted position onto the outward unit vector at each measured spot. Its median at degree 4 was about +0.53 px near 700 px radius and −0.41 px near 1,630 px radius. Taking absolute distances hides this reversal.
 
@@ -170,9 +178,9 @@ To repeat the follow-up after the prior runs, use the same scratch environment. 
 
 ## Standalone 560 nm plots for PowerPoint
 
-Merged the title change from `origin/master` (0de7dd6) into this branch in 5f49329. The two 300 dpi PNGs use the original Powell coefficients and the new median and 95th percentile text. All 14,802 errors in each plot agree with the saved values to within 10⁻⁹ px. Both plots use the same detector bounds and the same 0 to 3.693 µm color range, with larger errors shown in yellow. The default CRISPY exports with individual color scales are in the adjacent `native` subfolder.
+The two 300 dpi PNGs use the original Powell fits and include the median and 95th percentile in the title. All 14,802 errors in each plot agree with the saved values to within 10⁻⁹ px. The maps share detector bounds and a 0 to 3.693 µm color range. Larger errors are shown in yellow.
 
-- Third-order fit at `powerpoint_560nm/fit_quality_560nm_order_3.png`
-- Fifth-order fit at `powerpoint_560nm/fit_quality_560nm_order_5.png`
+- The original cubic shows the concentric residual pattern and larger errors toward the corners. [Third-order fit](psflet_powell_order3_560nm.png)
+- The selected quintic removes most of the rings and leaves visible diagonal structure. [Fifth-order fit](psflet_powell_order5_560nm.png)
 
-Run `& $py export_powerpoint_560nm.py` from the same scratch environment after `report.py original` to regenerate the figures without refitting. The plots and export script are local scratch files.
+In the local scratch environment, run `& $py export_powerpoint_560nm.py` after `report.py original` to regenerate the figures without refitting. Standard CRISPY exports with automatic color scales are in the local `powerpoint_560nm/native` directory.
