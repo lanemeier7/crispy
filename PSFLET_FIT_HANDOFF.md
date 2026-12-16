@@ -2,22 +2,22 @@
 
 **Conclusion**  On the supplied 560 nm frame, increasing the original spatial degree from 3 to 5 cut the median error by 67%. The direct order-7 search exhausted its budget with all sixth- and seventh-degree terms still zero. An orthogonal polynomial basis let Powell fit those terms using only image intensity, cutting the median to 0.0522 px and the range of annular medians to 0.0153 px. Use `order=7, orthogonalize=True, wavelength_order=3` to try that mode. The default remains the original cubic.
 
-## 2026-12-16 revision
+## Branch scope
 
-The active branch is `exploring_new_functional_forms`. The earlier centroid-based solution, tests, and handoff are preserved on `archive/psflet_centroid_refinement` at `eaaa744`. Switch to that branch to resume the previous approach. It uses a different objective.
+`exploring_new_functional_forms` archives the image-intensity study against `master` at `0de7dd6`. The changes are in the [spatial transform and Powell search](crispy/tools/locate_psflets.py) and the [wavelength calibration pipeline](crispy/tools/wavecal.py). The [wavelength solution documentation](docs/source/wavelength_solution.rst) covers the options and coefficient layout. The earlier centroid-based study is preserved on `archive/psflet_centroid_refinement`, starting at `eaaa744`.
 
-**Constraint**  Fit the monochromatic detector images by maximizing CRISPY's sampled intensity with Powell. No measured centroid coordinates, centroid-derived coefficients, or CSV residuals may enter the fit. Use Gaussian centroids only to evaluate completed models. Leave experimental fine calibration off.
+Each fit maximized CRISPY's sampled image intensity with Powell. Gaussian centroids and CSV residuals served as diagnostics for completed solutions. The experiments used `finecal=False`.
 
 ## Setup
 
-- The new runs live in `_scratch_psflet_fit/powell_only/`. The parent folder's older plots and scripts are from the archived centroid work. All scratch output stays local.
+- Local working copies may contain scripts, plots, and tables in `_scratch_psflet_fit/powell_only/`. A fresh clone has the findings below and standalone reproduction code. It requires access to the original DST2 calibration data, which is stored separately from the repository.
 - The 560 nm processed image and the provided diagnostic CSV are from the 20260820 vacuum sweep. The current R70 `lamsol.dat` starts at 600 nm. The original R60 full-band table has earlier rows and reproduces every supplied 560 nm distance. Use its **555 nm** row as the common prior frame. These are the original intensity solutions from the sweep.
 - `original.py` runs `locatePSFlets` at total spatial degrees 3, 5 and 7. Copy the cubic coefficients into the matching powers of each coordinate block and zero all new terms. Use the DST2 201 by 201 grid, [1212, 4936) by [0, 3724) fitting window, Gaussian sigma 1 pixel, no trimming and the default translation search. Block peak detection during these warm-started runs. Retain floating point powers to avoid overflow of 32-bit indices at degree five and above.
-- Compare results on this image before any interpolation across wavelengths. Do not use the centroid fit on this branch.
+- The comparisons in the tables below use this image before interpolation across wavelengths.
 
 ## Original Powell method at 560 nm
 
-[Same-scale maps and radial profiles](_scratch_psflet_fit/powell_only/original_orders_560nm.png) · [CSV scores](_scratch_psflet_fit/powell_only/original_metrics.csv)
+Local artifacts are `original_orders_560nm.png` and `original_metrics.csv`.
 
 | Spatial degree | Intensity sum | Median px | P95 px | RMS px | Annular range px | Final Powell evaluations |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -41,7 +41,7 @@ To construct these directions, select grid indices whose starting predictions li
 
 ## Results with orthogonal search directions
 
-[Same-scale maps and radial profiles](_scratch_psflet_fit/powell_only/orthogonal_orders_560nm.png) · [CSV scores](_scratch_psflet_fit/powell_only/orthogonal_metrics.csv)
+Local artifacts are `orthogonal_orders_560nm.png` and `orthogonal_metrics.csv`.
 
 | Spatial degree | Intensity sum | Median px | P95 px | RMS px | Annular range px | Final Powell evaluations |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -66,11 +66,11 @@ The full test suite passed in an isolated copy (47 passed, 98 warnings). The Win
 
 ## Reproduce the 560 nm comparison
 
-Use the checkout on this branch, Python 3.11 from `$HOME\miniforge3\envs\py311`, and set `DATA` to
+Install CRISPY from this branch. The experiments used Python 3.11 and SciPy 1.17.1. Set `DATA` to the `results_R70_600_to_800nm` directory of the 2026-08-20 DST2 vacuum LLTF sweep with 5 nm steps. The comparison uses these paths relative to the sweep root.
 
-```text
-C:\Users\ebray\Box\ExoSpec-bulkdata\DST2 IFS\Spectral calibration\20260817_Mini-MUST_vacuuum_test_data\20260820_103900_vacuum_LLTF_sweep_5nm_spacing\results_R70_600_to_800nm
-```
+- `results_R70_600_to_800nm/fit_quality_560nm.csv` contains the measurements used for scoring.
+- `results_R60_full_bandpass/lamsol.dat` contains the 555 nm starting solution.
+- `560.00nm_processed.fits` contains the detector image.
 
 With the local scratch files available, use the following commands from the repository root. Each original run is independent. Completing the direct higher-order searches can take many minutes.
 
@@ -81,7 +81,7 @@ $env:MPLBACKEND = 'Agg'
 $env:OPENBLAS_NUM_THREADS = '1'
 $env:MKL_NUM_THREADS = '1'
 $env:MPLCONFIGDIR = Join-Path (Get-Location) '_scratch_psflet_fit\mpl'
-$py = "$HOME\miniforge3\envs\py311\python.exe"
+$py = (Get-Command python).Source
 Set-Location -LiteralPath _scratch_psflet_fit\powell_only
 foreach ($degree in 3, 5, 7) { & $py original.py $degree }
 & $py restart.py
@@ -92,7 +92,7 @@ foreach ($degree in 3, 5, 7) { & $py original.py $degree }
 & $py build_powell.py
 ```
 
-If the scratch folder has been removed, this snippet runs the production path, including the same shift search for every case. Set `DATA` and `PYTHONPATH` as above and run in a fresh scratch directory. The real-image test uses `sig=1.` and `trimfrac=0.` to match `buildcalibrations`.
+The snippet below runs from a fresh checkout with access to the three data files. Set `DATA` and run in a fresh scratch directory with this checkout importable. Each fit uses the same shift search, `sig=1.`, and `trimfrac=0.` to match `buildcalibrations`.
 
 ```python
 import os
@@ -114,7 +114,7 @@ x0, x1, y0, y1 = par.fitting_window
 mask[y0:y1, x0:x1] = 1
 models = {}
 for use_qr in (False, True):
-    for degree in (3, 5, 7):
+    for degree in (3, 4, 5, 7):
         x, y, _, c = locatePSFlets(
             im, mask, polyorder=degree, sig=1., coef=prior.copy(), trimfrac=0.,
             phi=par.philens, scale=par.pitch / par.pixsize, nlens=par.nlens,
@@ -140,7 +140,7 @@ After fitting, the cached 14,797 measured positions at 565 nm gave median / P95 
 
 ## Why order 4 changes little at 560 nm
 
-[Original orders 3, 4 and 5 and signed radial profiles](_scratch_psflet_fit/powell_only/radial_345_560nm.png) · [Metrics](_scratch_psflet_fit/powell_only/radial_345_metrics.csv) · [Profiles](_scratch_psflet_fit/powell_only/radial_345_profiles.csv)
+Local artifacts are `radial_345_560nm.png`, `radial_345_metrics.csv`, and `radial_345_profiles.csv`.
 
 The original degree-4 search from the identical 555 nm seed converged after 7,019 evaluations. It moved all ten new coefficients. Across the same 14,802 detections, median / P95 errors were 0.3619 / 1.8988 px, compared with 0.3652 / 2.0124 at degree 3 and 0.1207 / 0.2441 at degree 5. All lenslet assignments agreed. With the fitting window center as the radial origin, the radial component accounted for 98.1% of the sum of squared position errors at degree 3 and 98.6% at degree 4. The signed error is the projection of measured minus predicted position onto the outward unit vector at each measured spot. Its median at degree 4 was about +0.53 px near 700 px radius and −0.41 px near 1,630 px radius. Taking absolute distances hides this reversal.
 
@@ -172,7 +172,7 @@ To repeat the follow-up after the prior runs, use the same scratch environment. 
 
 Merged the title change from `origin/master` (0de7dd6) into this branch in 5f49329. The two 300 dpi PNGs use the original Powell coefficients and the new median and 95th percentile text. All 14,802 errors in each plot agree with the saved values to within 10⁻⁹ px. Both plots use the same detector bounds and the same 0 to 3.693 µm color range, with larger errors shown in yellow. The default CRISPY exports with individual color scales are in the adjacent `native` subfolder.
 
-- [Third-order fit](_scratch_psflet_fit/powell_only/powerpoint_560nm/fit_quality_560nm_order_3.png)
-- [Fifth-order fit](_scratch_psflet_fit/powell_only/powerpoint_560nm/fit_quality_560nm_order_5.png)
+- Third-order fit at `powerpoint_560nm/fit_quality_560nm_order_3.png`
+- Fifth-order fit at `powerpoint_560nm/fit_quality_560nm_order_5.png`
 
 Run `& $py export_powerpoint_560nm.py` from the same scratch environment after `report.py original` to regenerate the figures without refitting. The plots and export script are local scratch files.

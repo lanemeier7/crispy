@@ -1,3 +1,10 @@
+> [!IMPORTANT]
+> **Research archive · Higher-order Powell fits**
+>
+> Compared with `master`, this branch extends the PSFlet position model through spatial degree seven, adds optional orthogonal search directions for Powell, and lets the spatial and log-wavelength degrees be set independently. Powell fits image intensity directly.
+>
+> On the 560 nm DST2 frame, the median PSFlet position error fell from 0.3652 px with the original cubic to 0.0522 px with the orthogonal seventh-degree fit. The [research handoff](PSFLET_FIT_HANDOFF.md) covers the degree comparisons, radial distortion test, and reproduction steps.
+
 # CRISPY
 
 ## The Coronagraph and Rapid Imaging Spectrograph in Python
