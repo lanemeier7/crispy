@@ -1316,6 +1316,8 @@ def evaluate_dispersion_solution_fit_quality(image_data, x_calc, y_calc,
     title = 'Calculated PSFlet location error'
     if lam is not None:
         title += f' at {lam:g} nm'
+    title += (f'\nMedian: {np.median(distances):.2f} px, '
+              f'95th percentile: {np.percentile(distances, 95):.2f} px')
     ax.set_title(title)
     fig.tight_layout()
     plt.show(block=False)
