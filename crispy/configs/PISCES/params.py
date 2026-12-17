@@ -52,13 +52,14 @@ class Params(object):
         
         self.npix = 6248            # Number of pixels in final detector. 
         self.pixsize = 3.76e-6      # Pixel size (meters)
-        self.fitting_window = [1761, 5010, 460, 3700]  # Pixel bounds [xmin, xmax, ymin, ymax] for fitting lamsol.dat
+        self.fitting_window = [3075-1862, 3075+1862, 2125-1862, 2125+1862]  # Pixel bounds [xmin, xmax, ymin, ymax] for fitting lamsol.dat
         self.pxperdetpix = 1       # Oversampling of the final detector pixels
         self.convolve = True        # Whether to convolve kernels with Gaussian (simulating defocus)
         self.FWHM = 2               # FWHM at detector plane (detector pixels)
         self.FWHMlam = 660.         # Wavelength at which FWHM is defined (nm)
         self.gaussian = False        # Use standard Gaussian kernels instead of library
         self.gaussian_hires = False  # Use Gaussians for hires PSFLet matching instead of Lucy-Richardson deconvolution
+    
 
         self.RN = 0.2               # FWHM of gaussian kernel
         self.CIC = 1e-3             # Lam at which FWHM is defined

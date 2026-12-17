@@ -2201,12 +2201,90 @@ def interpolate_lamsol_wavelengths(lamsol_df, target_wavelengths=None, lamsol_fi
 
     return pd.DataFrame(rows, columns=lamsol_df.columns)
 
+def _psf_gaussian_params_at_positions(psf_table, wavelength, x, y):
+    """
+    Interpolate fitted PSFlet Gaussian parameters (sigma_x, sigma_y, theta) onto detector positions.
+
+    Parameters
+    ----------
+    psf_table : pd.DataFrame
+        Contents of PSF_gaussian_fit_results.csv (columns wavelength_nm, center_x_px, center_y_px,
+        sigma_x_px, sigma_y_px, theta_rad, region_n, region_m).
+    wavelength : float
+        Wavelength in nm. Linearly interpolated between the two bracketing measured wavelengths
+        (clamped to the measured range).
+    x, y : np.ndarray
+        Detector pixel positions at which to evaluate (same shape).
+
+    Returns
+    -------
+    sigma_x, sigma_y, theta : np.ndarray
+        Gaussian widths (pixels) and rotation angle (radians, CCW from +x, astropy Gaussian2D
+        convention), each with the same shape as x.
+    """
+    good = psf_table[['sigma_x_px', 'sigma_y_px', 'theta_rad', 'center_x_px', 'center_y_px']].notna().all(axis=1)
+    psf_table = psf_table[good]
+    measured_wavelengths = np.sort(psf_table['wavelength_nm'].unique())
+    wl = np.clip(wavelength, measured_wavelengths[0], measured_wavelengths[-1])
+    idx_hi = int(np.searchsorted(measured_wavelengths, wl))
+    idx_hi = min(max(idx_hi, 1), len(measured_wavelengths) - 1) if len(measured_wavelengths) > 1 else 0
+    wl_lo, wl_hi = measured_wavelengths[max(idx_hi - 1, 0)], measured_wavelengths[idx_hi]
+    weight_hi = 0.0 if wl_hi == wl_lo else (wl - wl_lo) / (wl_hi - wl_lo)
+
+    points = np.column_stack([np.ravel(x), np.ravel(y)])
+
+    def _evaluate_at(wl_single):
+        sub = psf_table[psf_table['wavelength_nm'] == wl_single]
+        # Region centers form a regular grid, so pivot into 2D arrays indexed by unique centers
+        xs = np.sort(sub['center_x_px'].unique())
+        ys = np.sort(sub['center_y_px'].unique())
+        def _grid(column):
+            grid = np.full((len(xs), len(ys)), np.nan)
+            ix = np.searchsorted(xs, sub['center_x_px'].values)
+            iy = np.searchsorted(ys, sub['center_y_px'].values)
+            grid[ix, iy] = sub[column].values
+            return grid
+        # Interpolate theta through doubled-angle components to avoid the 180-degree wrap
+        components = {'sx': _grid('sigma_x_px'), 'sy': _grid('sigma_y_px'),
+                      'c2': np.cos(2 * _grid('theta_rad')), 's2': np.sin(2 * _grid('theta_rad'))}
+        out = {}
+        for key, grid in components.items():
+            # Fill any holes (failed regions) with the mean so the interpolator stays finite
+            grid = np.where(np.isnan(grid), np.nanmean(grid), grid)
+            interp = interpolate.RegularGridInterpolator((xs, ys), grid, method='linear',
+                                                         bounds_error=False, fill_value=None)
+            out[key] = interp(points)
+        return out
+
+    lo = _evaluate_at(wl_lo)
+    hi = _evaluate_at(wl_hi) if weight_hi > 0 else lo
+    blend = {k: (1 - weight_hi) * lo[k] + weight_hi * hi[k] for k in lo}
+    theta = 0.5 * np.arctan2(blend['s2'], blend['c2'])
+    shape = np.shape(x)
+    return blend['sx'].reshape(shape), blend['sy'].reshape(shape), theta.reshape(shape)
+
+
+def _spectral_element_width_pixels(sigma_x, sigma_y, theta, dx_dlambda, dy_dlambda,
+                                   min_width_pixels=2.0):
+    """
+    FWHM (pixels) of a rotated elliptical Gaussian PSFlet projected onto the local dispersion
+    direction, floored at min_width_pixels.
+
+    sigma_u^2 = (sigma_x cos(phi - theta))^2 + (sigma_y sin(phi - theta))^2, phi = atan2(dy, dx).
+    """
+    phi = np.arctan2(dy_dlambda, dx_dlambda)
+    sigma_u = np.sqrt((sigma_x * np.cos(phi - theta))**2 + (sigma_y * np.sin(phi - theta))**2)
+    fwhm = 2.0 * np.sqrt(2.0 * np.log(2.0)) * sigma_u
+    return np.maximum(fwhm, min_width_pixels)
+
+
 # Display a plot of dispersion values at a few different wavelengths
 def illustrate_dispersion(wavelengths_to_plot, lamsol_filepath, nlens, output_directory=None, lamsol_fit_order=4,
                           sensor_dimensions=[6248, 4176], lenslets_to_plot=None,
                           sensor_regions_to_inspect=[[3124, 2088]], window_size=100,
                           plotting_bounds_pixels=None, FOV_dimensions_to_overplot=[3074, 1862, 1862],
-                          illustrate_spectral_resolution=False):
+                          illustrate_spectral_resolution=False, psf_morphology_filepath=None,
+                          min_resolution_element_pixels=2.0, instrument_name=None):
     """
     Generate many plots that may be helpful for troubleshooting or visualizing
     the wavelength solution polynomial. 
@@ -2248,10 +2326,20 @@ def illustrate_dispersion(wavelengths_to_plot, lamsol_filepath, nlens, output_di
     illustrate_spectral_resolution : bool, optional
         If True, produce a per-wavelength scatter plot of spectral resolution across the detector at
         each wavelength in wavelengths_to_plot. Spectral resolution is computed as
-            R = lambda / delta_lambda,   with   delta_lambda = 2 * (dispersion at that wavelength).
-        NOTE: this equation does NOT account for the PSF/LSF size. For DST2 the LSF is < 2 pixels, so
-        the spectral element is clipped to 2 pixels (hence the factor of 2 above) to preserve
-        Nyquist-sampling assumptions. Default False.
+            R = lambda / delta_lambda,   with   delta_lambda = width_pix * (dispersion at that wavelength).
+        If psf_morphology_filepath is None, width_pix = min_resolution_element_pixels (2 px), which
+        ignores the PSF/LSF size and is valid only when the LSF is < 2 pixels (e.g. DST2). Otherwise
+        width_pix is the FWHM of the measured elliptical PSFlet projected onto the local dispersion
+        direction, floored at min_resolution_element_pixels. A companion map of width_pix is also
+        produced when psf_morphology_filepath is given. Default False.
+    psf_morphology_filepath : str, optional
+        Path to PSF_gaussian_fit_results.csv (from the PSF morphology analysis). Enables the
+        PSFlet-size-aware spectral resolution. The fitted sigma_x, sigma_y and theta (astropy
+        Gaussian2D convention) are interpolated in position and wavelength onto each lenslet.
+    min_resolution_element_pixels : float, optional
+        Minimum spectral element width in pixels (Nyquist floor). Default 2.0.
+    instrument_name : str, optional
+        Name shown in the spectral resolution plot title. If None, no instrument name is shown.
 
     Returns:
     --------
@@ -2348,11 +2436,12 @@ def illustrate_dispersion(wavelengths_to_plot, lamsol_filepath, nlens, output_di
     #########################################################################
     # Display a spectral resolution map at each wavelength of interest
     #########################################################################
-    # Spectral resolution is R = lambda / delta_lambda, where delta_lambda = 2 * (dispersion at that
-    # wavelength). NOTE: this does NOT account for the PSF/LSF size. For DST2 the LSF is < 2 pixels,
-    # so the spectral element is clipped to 2 pixels (the factor of 2 below) to preserve
-    # Nyquist-sampling assumptions.
+    # Spectral resolution is R = lambda / delta_lambda, where delta_lambda = width_pix * dispersion.
+    # Without PSF data, width_pix = 2 (valid only if the LSF is < 2 pixels, e.g. DST2). With PSF
+    # morphology data, width_pix is the PSFlet FWHM projected along the dispersion direction
+    # (floored at min_resolution_element_pixels).
     if illustrate_spectral_resolution:
+        psf_table_df = pd.read_csv(psf_morphology_filepath) if psf_morphology_filepath is not None else None
         for wavelength in wavelengths_to_plot:
             # Determine the x/y coordinates of the lenslets on the detector, at the wavelength closest to the desired wavelength
             coefficients = lamsol_df.loc[(lamsol_df[0] - wavelength).abs().idxmin()].values[1:]
@@ -2363,8 +2452,16 @@ def illustrate_dispersion(wavelengths_to_plot, lamsol_filepath, nlens, output_di
             dx_dlambda, dy_dlambda = derivative_of_lamsol_at_wavelength(lenslet_ind_x, lenslet_ind_y, lamsol_df, wavelength, plot_mosaic=False, lamsol_fit_order=lamsol_fit_order)
             dispersion_nm_per_pix = 1 / np.sqrt(dx_dlambda**2 + dy_dlambda**2)
 
-            # R = lambda / delta_lambda, with delta_lambda = 2 * dispersion (2-pixel spectral element).
-            delta_lambda = 2.0 * dispersion_nm_per_pix
+            if psf_table_df is None:
+                # Fixed spectral element (2 px by default), ignoring PSF size
+                width_pix = np.full(np.shape(dispersion_nm_per_pix), float(min_resolution_element_pixels))
+            else:
+                sigma_x, sigma_y, theta = _psf_gaussian_params_at_positions(
+                    psf_table_df, wavelength, x_transformed, y_transformed)
+                width_pix = _spectral_element_width_pixels(
+                    sigma_x, sigma_y, theta, dx_dlambda, dy_dlambda,
+                    min_width_pixels=min_resolution_element_pixels)
+            delta_lambda = width_pix * dispersion_nm_per_pix
             spectral_resolution = wavelength / delta_lambda
 
             bounds_mask = mask & \
@@ -2382,7 +2479,8 @@ def illustrate_dispersion(wavelengths_to_plot, lamsol_filepath, nlens, output_di
             ax.set_aspect('equal')
             ax.set_xlabel('Detector X (pixels)')
             ax.set_ylabel('Detector Y (pixels)')
-            ax.set_title(f'DST2 IFS\nSpectral Resolution at {wavelength} nm')
+            title_prefix = f'{instrument_name}\n' if instrument_name else ''
+            ax.set_title(f'{title_prefix}Spectral Resolution at {wavelength} nm')
             _overlay_fov_circle(ax)
             if FOV_dimensions_to_overplot is not None:
                 ax.legend(loc='upper right', framealpha=1.0, facecolor='white', edgecolor='black')
@@ -2395,6 +2493,28 @@ def illustrate_dispersion(wavelengths_to_plot, lamsol_filepath, nlens, output_di
                     os.makedirs(output_directory)
                 filename = os.path.join(output_directory, f'spectral_resolution_map_{wavelength}nm.png')
                 fig.savefig(filename, dpi=300, bbox_inches='tight')
+
+            # Companion map: spectral element width in pixels (shows PSF-limited vs. Nyquist-floor regions)
+            if psf_table_df is not None:
+                fig, ax = plt.subplots(figsize=(6, 5))
+                scatter = ax.scatter(x_transformed[mask], y_transformed[mask], c=width_pix[mask], s=20)
+                cbar = fig.colorbar(scatter, ax=ax)
+                cbar.set_label('Spectral element width (pixels)')
+                ax.set_xlim(xmin_plot, xmax_plot)
+                ax.set_ylim(ymin_plot, ymax_plot)
+                ax.set_aspect('equal')
+                ax.set_xlabel('Detector X (pixels)')
+                ax.set_ylabel('Detector Y (pixels)')
+                ax.set_title(f'{title_prefix}Spectral Element Width at {wavelength} nm')
+                _overlay_fov_circle(ax)
+                if FOV_dimensions_to_overplot is not None:
+                    ax.legend(loc='upper right', framealpha=1.0, facecolor='white', edgecolor='black')
+                fig.tight_layout()
+                plt.show(block=False)
+                plt.pause(0.1)
+                if output_directory is not None:
+                    fig.savefig(os.path.join(output_directory, f'spectral_element_width_map_{wavelength}nm.png'),
+                                dpi=300, bbox_inches='tight')
 
     #########################################################################
     # Plot dispersion vs. wavelength for one or more user-specified lenslets

@@ -719,7 +719,19 @@ def new_transform(x, y, order, coef):
     return X, Y
 
 
-def corrval(coef, x, y, input_image, order, trimfrac=0.1, show_plots=False, low_orders_only=False):
+def high_order_mask(order, min_term_order=4):
+    """
+    Boolean mask over a coefficient array (layout used by transform()) that is True
+    for terms x**ix * y**iy with ix + iy >= min_term_order. Covers both the x and y
+    halves of the array. For order < min_term_order, the mask is all False.
+    """
+    flags = [ix + iy >= min_term_order
+             for ix in range(order + 1) for iy in range(order - ix + 1)]
+    return np.array(flags * 2, dtype=bool)
+
+
+def corrval(coef, x, y, input_image, order, trimfrac=0.1, show_plots=False, low_orders_only=False,
+            no_high_orders=False):
     """
     Given an array of (x,y) coordinates representing the PSFLet centers, 
     determine the flux at each corresponding location in the input image. 
@@ -748,6 +760,10 @@ def corrval(coef, x, y, input_image, order, trimfrac=0.1, show_plots=False, low_
         If True, all coefficients beyond 0th- and 1st-order terms (indices 3+) are zeroed
         out before evaluating the transform. Only the constant and linear terms (indices
         0, 1, 2) are used. Default is False.
+    no_high_orders: bool
+        If True, coefficients for polynomial terms of total order >= 4 are zeroed out before
+        evaluating the transform. Has no effect when the coefficient array only extends to
+        3rd order or lower. Default is False.
 
     Returns
     -------
@@ -762,6 +778,11 @@ def corrval(coef, x, y, input_image, order, trimfrac=0.1, show_plots=False, low_
         mask = np.ones(len(coef), dtype=bool)
         mask[keep] = False
         coef[mask] = 0.0
+
+    if no_high_orders and order >= 4:
+        # Zero out every term of total polynomial order >= 4 (no effect for order <= 3)
+        coef = np.array(coef, dtype=float)
+        coef[high_order_mask(order)] = 0.0
 
     #################################################################
     # Use np.nan for lenslet coordinates outside the FOV,
@@ -812,7 +833,7 @@ def corrval(coef, x, y, input_image, order, trimfrac=0.1, show_plots=False, low_
 
 def optimize_coef_from_image(unfiltered, coef, lenslet_ind_x, lenslet_ind_y,
                              polyorder, scale, trimfrac,
-                             image_fractions=[0.1, 0.3, 0.7], show_plots=False):
+                             image_fractions=[0.2, 0.5, 0.8], show_plots=False):
     """
     Optimize the PSFlet location transformation coefficients by fitting to a
     sequence of increasingly large centered crops of the full image.
@@ -820,7 +841,9 @@ def optimize_coef_from_image(unfiltered, coef, lenslet_ind_x, lenslet_ind_y,
     This avoids a single large jump from a small initial fit (e.g. a central
     2x2 PSFlet fit) straight to the full-size image. Instead, each crop is fit
     in turn, with the result of one crop seeding the next, so every L-BFGS-B
-    call starts from a nearly-correct guess. All fits use low_orders_only=False.
+    call starts from a nearly-correct guess. All fits use low_orders_only=False but
+    no_high_orders=True, so terms of 4th order and above are held at zero here and
+    are left to be optimized in the final full-image fit in locatePSFlets().
 
     Coordinates are handled relative to the center of each crop. For the first
     (smallest) crop, the translation terms (x0, y0) are established by rastering
@@ -893,7 +916,8 @@ def optimize_coef_from_image(unfiltered, coef, lenslet_ind_x, lenslet_ind_y,
                     coef[x0_term] = ix + (w / 2)
                     coef[y0_term] = iy + (h / 2)
                     correlation_score_current = corrval(coef, lenslet_ind_x_sub, lenslet_ind_y_sub,
-                                                         cropped_image, polyorder, trimfrac, show_plots=False)
+                                                         cropped_image, polyorder, trimfrac, show_plots=False,
+                                                         no_high_orders=True)
                     if correlation_score_current < correlation_score_best:
                         correlation_score_best = correlation_score_current
                         coef_current_best = copy.deepcopy(coef)
@@ -914,10 +938,12 @@ def optimize_coef_from_image(unfiltered, coef, lenslet_ind_x, lenslet_ind_y,
         #                         cropped_image, polyorder, trimfrac, False, False),
         #                         method='L-BFGS-B', bounds=bounds)
         res = optimize.minimize(corrval, coef, args=(lenslet_ind_x_sub, lenslet_ind_y_sub,
-                        cropped_image, polyorder, trimfrac, False, False),
+                        cropped_image, polyorder, trimfrac, False, False, True),
                         method='Powell')
         coef = res.x.copy()
-        
+        # High-order terms (>=4) were ignored by corrval; reset them so no arbitrary values carry forward.
+        coef[high_order_mask(polyorder)] = 0.0
+
         if not res.success:
             log.info('  WARNING: Optimizing PSFlet location transformation coefficients may have failed!')
     
